@@ -52,7 +52,7 @@ func listModels(ctx context.Context, provider string, settings config.ProviderCo
 	token := auth.TokenFor(provider, settings)
 	switch settings.Protocol {
 	case "cloudcode":
-		return (&llm.CloudCode{BaseURL: settings.BaseURL, Token: token, Client: client}).ListModels(ctx)
+		return (&llm.CloudCode{BaseURL: settings.BaseURL, Token: token, Client: client, Version: settings.Version}).ListModels(ctx)
 	case "responses":
 		return (&llm.Responses{BaseURL: settings.BaseURL, Token: token, Client: client}).ListModels(ctx)
 	case "anthropic", "claude-code":

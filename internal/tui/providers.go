@@ -14,6 +14,7 @@ import (
 	"github.com/jg/mo/internal/auth"
 	"github.com/jg/mo/internal/config"
 	"github.com/jg/mo/internal/detect"
+	"github.com/jg/mo/internal/llm"
 	"github.com/jg/mo/internal/login"
 )
 
@@ -52,6 +53,8 @@ type providerDraft struct {
 	oauthScopes string
 	// preamble, for Cloud Code and Claude Code, sends their opening first.
 	preamble bool
+	// version, for Cloud Code, overrides the Antigravity client version.
+	version string
 	// tokenFrom borrows another app's sign-in, and tokenRenew lets mo renew
 	// it; logins are the apps found with one.
 	tokenFrom  string
@@ -83,6 +86,7 @@ func newProviderDraft(name string, cfg config.Config, findings []detect.Finding)
 		keyFrom:   settings.APIKeyFrom,
 		inUse:     inUse,
 		preamble:  settings.Preamble == nil || *settings.Preamble,
+		version:   settings.Version,
 
 		tokenFrom:  settings.TokenFrom,
 		tokenRenew: settings.TokenRenew,
@@ -156,6 +160,13 @@ func (d *providerDraft) entries(cfg config.Config) []entry {
 		}
 		entries = append(entries, entry{title, func() string { return yesNo(d.preamble) }, func() huh.Field {
 			return huh.NewConfirm().Title(title).Description(description).Value(&d.preamble)
+		}})
+	}
+	if d.protocol == "cloudcode" {
+		entries = append(entries, entry{"Antigravity version", func() string { return valueOr(d.version, llm.DefaultCloudCodeVersion) }, func() huh.Field {
+			return huh.NewInput().Title("Antigravity version").
+				Description("version sent in User-Agent (e.g. " + llm.DefaultCloudCodeVersion + ", or auto to read installed Antigravity)").
+				Placeholder(llm.DefaultCloudCodeVersion).Value(&d.version)
 		}})
 	}
 	if d.savedKey {
@@ -334,6 +345,9 @@ func (d *providerDraft) applyTo(layer config.Config) (config.Config, error) {
 	if _, ok := preambleProducts[d.protocol]; ok && !d.preamble {
 		off := false
 		entry.Preamble = &off
+	}
+	if d.protocol == "cloudcode" {
+		entry.Version = unlessDefault(strings.TrimSpace(d.version), preset.Version)
 	}
 	if d.oauth.Flow != "" {
 		oauth := d.oauth
