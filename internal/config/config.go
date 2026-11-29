@@ -558,6 +558,10 @@ type ProviderConfig struct {
 	// app would be left with one that no longer works; off, mo only uses
 	// the token while it is valid.
 	TokenRenew bool `toml:"token_renew,omitempty"`
+	// Version, for a cloudcode provider, sets the Antigravity client version
+	// sent in User-Agent ("auto" reads the installed Antigravity app's
+	// version, falling back to the default).
+	Version string `toml:"version,omitempty"`
 	// Plugin is the plugin that declared the provider, whose functions
 	// give its headers and fields; never in a file.
 	Plugin string `toml:"-"`

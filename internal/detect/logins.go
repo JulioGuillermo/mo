@@ -28,6 +28,9 @@ func fromLogins() []Finding {
 		}
 		settings := config.Defaults().Providers[from]
 		settings.TokenFrom = from
+		if from == login.Antigravity {
+			settings.Version = "auto"
+		}
 		finding := Finding{Provider: from + Suffix, Settings: &settings, Origin: app + " login", Usable: true}
 		if !token.Valid() {
 			finding.Note = "expired: mo renews it"

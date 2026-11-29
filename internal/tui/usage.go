@@ -132,7 +132,7 @@ func askUsage(ctx context.Context, name string, settings config.ProviderConfig, 
 	case "responses":
 		ask = (&llm.Responses{BaseURL: settings.BaseURL, Token: token, Client: client}).Quotas
 	default:
-		ask = (&llm.CloudCode{BaseURL: settings.BaseURL, Token: token, Client: client}).Quotas
+		ask = (&llm.CloudCode{BaseURL: settings.BaseURL, Token: token, Client: client, Version: settings.Version}).Quotas
 	}
 	quotas, err := ask(ctx)
 	if err == nil && len(quotas) == 0 {

@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -17,7 +20,9 @@ const (
 	// CloudCodeProject is the project Antigravity uses when the account has
 	// none of its own.
 	cloudCodeFallbackProject = "rising-fact-p41fc"
-	cloudCodeVersion         = "1.18.3"
+	// DefaultCloudCodeVersion is the Antigravity client version sent in
+	// User-Agent when no version is configured.
+	DefaultCloudCodeVersion = "2.0.0"
 	// cloudCodePreamble is what Antigravity's own requests start their
 	// system instruction with.
 	cloudCodePreamble = "You are Antigravity, a powerful agentic AI coding assistant designed by the Google DeepMind team working on Advanced Agentic Coding."
@@ -37,6 +42,10 @@ type CloudCode struct {
 	Client  *http.Client
 	// Token gives the bearer at each request.
 	Token func(ctx context.Context) (string, error)
+	// Version overrides the Antigravity client version sent in User-Agent.
+	// "auto" reads the installed Antigravity app's version, falling back to
+	// DefaultCloudCodeVersion.
+	Version string
 	// NoPreamble sends mo's system prompt alone, without Antigravity's
 	// opening and the line after it.
 	NoPreamble bool
@@ -371,10 +380,80 @@ func (p *CloudCode) prepare(ctx context.Context) (map[string]string, string, err
 	}
 	headers := map[string]string{
 		"Authorization": "Bearer " + token,
-		"User-Agent":    fmt.Sprintf("antigravity/%s %s/%s", cloudCodeVersion, runtime.GOOS, runtime.GOARCH),
+		"User-Agent":    fmt.Sprintf("antigravity/%s %s/%s", p.userAgentVersion(), runtime.GOOS, runtime.GOARCH),
 	}
 	project, err := p.projectFor(ctx, headers)
 	return headers, project, err
+}
+
+func (p *CloudCode) userAgentVersion() string {
+	v := strings.TrimSpace(p.Version)
+	if v == "auto" {
+		if detected := DetectAntigravityVersion(); detected != "" {
+			return detected
+		}
+		return DefaultCloudCodeVersion
+	}
+	if v != "" {
+		return v
+	}
+	return DefaultCloudCodeVersion
+}
+
+// DetectAntigravityVersion returns the version of the locally installed
+// Antigravity app by reading its package.json, or "" if not found.
+func DetectAntigravityVersion() string {
+	for _, path := range antigravityPackagePaths() {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var pkg struct {
+			Version string `json:"version"`
+		}
+		if json.Unmarshal(data, &pkg) == nil && strings.TrimSpace(pkg.Version) != "" {
+			return strings.TrimSpace(pkg.Version)
+		}
+	}
+	return ""
+}
+
+func antigravityPackagePaths() []string {
+	var paths []string
+	if bin, err := exec.LookPath("antigravity"); err == nil {
+		if resolved, err := filepath.EvalSymlinks(bin); err == nil {
+			bin = resolved
+		}
+		dir := filepath.Dir(bin)
+		paths = append(paths,
+			filepath.Join(dir, "..", "resources", "app", "package.json"),
+			filepath.Join(dir, "resources", "app", "package.json"),
+		)
+	}
+	home, _ := os.UserHomeDir()
+	switch runtime.GOOS {
+	case "darwin":
+		paths = append(paths, "/Applications/Antigravity.app/Contents/Resources/app/package.json")
+		if home != "" {
+			paths = append(paths, filepath.Join(home, "Applications", "Antigravity.app", "Contents", "Resources", "app", "package.json"))
+		}
+	case "windows":
+		if local := os.Getenv("LOCALAPPDATA"); local != "" {
+			paths = append(paths, filepath.Join(local, "Programs", "Antigravity", "resources", "app", "package.json"))
+		}
+		if pf := os.Getenv("ProgramFiles"); pf != "" {
+			paths = append(paths, filepath.Join(pf, "Antigravity", "resources", "app", "package.json"))
+		}
+	default:
+		paths = append(paths,
+			"/usr/share/antigravity/resources/app/package.json",
+			"/opt/antigravity/resources/app/package.json",
+		)
+		if home != "" {
+			paths = append(paths, filepath.Join(home, ".local", "share", "antigravity", "resources", "app", "package.json"))
+		}
+	}
+	return paths
 }
 
 // projectFor is the account's own project, asked once; the one Antigravity
