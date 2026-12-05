@@ -7,7 +7,7 @@ package tools
 // | TD-03 | Edge     | Common other names for a status are taken; unknown ones are refused               | P1       |
 // | TD-04 | Happy    | list shows the list; status filters to one state, archived only when asked for    | P0       |
 // | TD-05 | Edge     | An id the list does not know is refused, naming the ids it has                    | P1       |
-// | TD-06 | Happy    | order sorts; a middle value inserts, one left out in add goes at the end; renumber | P0       |
+// | TD-06 | Happy    | order: set takes the place given, a middle value inserts, add left out goes last  | P0       |
 // | TD-07 | Edge     | An empty set clears the list; add, update or remove without items is refused      | P1       |
 // | TD-08 | Happy    | archived is a soft delete: out of the answers, back with update, gone with remove | P0       |
 // | TD-09 | Happy    | help explains each action, and one topic whole                                    | P2       |
@@ -125,32 +125,27 @@ func TestTodo(t *testing.T) {
 		}
 	})
 
-	t.Run("TD-06 order sorts; a middle value inserts, one left out in add goes at the end; renumber goes whole", func(t *testing.T) {
+	t.Run("TD-06 order: set takes the place given, a middle value inserts, add left out goes last", func(t *testing.T) {
 		list := todoRegistry(t)
 		todoRun(t, list, `{"action":"set","todos":[{"text":"a"},{"text":"b"},{"text":"c"}]}`)
 
-		moved, _ := todoRun(t, list, `{"action":"update","todos":[{"id":1,"order":2}]}`)
-		if order := itemOrder(moved); order != "2 3 1" {
+		moved, _ := todoRun(t, list, `{"action":"update","todos":[{"id":3,"order":0.5}]}`)
+		if order := itemOrder(moved); order != "1 3 2" {
 			t.Errorf("moved = %q", moved)
 		}
 
-		inserted, _ := todoRun(t, list, `{"action":"add","todos":[{"text":"half","order":0.5}]}`)
-		if order := itemOrder(inserted); order != "2 3 4 1" {
-			t.Errorf("inserted = %q", inserted)
+		appended, _ := todoRun(t, list, `{"action":"add","todos":[{"text":"d"}]}`)
+		if order := itemOrder(appended); order != "1 3 2 4" {
+			t.Errorf("appended = %q", appended)
 		}
 
 		renumbered, _ := todoRun(t, list, `{"action":"renumber"}`)
-		if order := itemOrder(renumbered); order != "2 3 4 1" {
+		if order := itemOrder(renumbered); order != "1 3 2 4" {
 			t.Errorf("renumbered = %q", renumbered)
 		}
 		orders := ordersOf(list)
 		if len(orders) != 4 || orders[0] != 0 || orders[3] != 3 {
 			t.Errorf("orders after renumber = %v", orders)
-		}
-
-		appended, _ := todoRun(t, list, `{"action":"add","todos":[{"text":"last"}]}`)
-		if order := itemOrder(appended); order != "2 3 4 1 5" {
-			t.Errorf("appended = %q", appended)
 		}
 	})
 

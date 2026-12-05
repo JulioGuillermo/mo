@@ -34,7 +34,7 @@ type Todo struct {
 
 // todoItem is one item as a call writes it: the id says which item an
 // update or a remove acts on; add and set leave it out, the list gives
-// ids. An order left out keeps the order given in set, and joins at the
+// ids. An order left out is the place given in set, and joins at the
 // end in add.
 type todoItem struct {
 	ID     int      `json:"id"`
@@ -62,8 +62,8 @@ func todoStatus(status string) (string, error) {
 
 // checkItems makes the items of a call whole, each in turn: its text
 // trimmed and not empty, its status known, its order the one given or,
-// when left out, def.
-func checkItems(items []todoItem, def float64) ([]Todo, error) {
+// when left out, the one def gives for its place.
+func checkItems(items []todoItem, def func(i int) float64) ([]Todo, error) {
 	checked := make([]Todo, 0, len(items))
 	for i, item := range items {
 		text := strings.TrimSpace(item.Text)
@@ -74,7 +74,7 @@ func checkItems(items []todoItem, def float64) ([]Todo, error) {
 		if err != nil {
 			return nil, fmt.Errorf("todo %d: %w", i+1, err)
 		}
-		order := def
+		order := def(i)
 		if item.Order != nil {
 			order = *item.Order
 		}
@@ -82,6 +82,10 @@ func checkItems(items []todoItem, def float64) ([]Todo, error) {
 	}
 	return checked, nil
 }
+
+// place is the order an item left out takes in a whole-list call: its
+// place in the list given, the first one 0.
+func place(i int) float64 { return float64(i) }
 
 // Todos is the task list of one conversation: the list in force, which
 // every action works on and every answer shows the rest of. Ids are given
@@ -96,9 +100,10 @@ type Todos struct {
 func NewTodos() *Todos { return &Todos{next: 1} }
 
 // Set replaces the whole list, an empty one clearing it; every item takes
-// a new id, so the ids of the list before go with it.
+// a new id, so the ids of the list before go with it. An order left out
+// is the item's place in the list given.
 func (s *Todos) Set(items []todoItem) ([]Todo, error) {
-	checked, err := checkItems(items, 0)
+	checked, err := checkItems(items, place)
 	if err != nil {
 		return nil, err
 	}
@@ -117,7 +122,8 @@ func (s *Todos) Set(items []todoItem) ([]Todo, error) {
 func (s *Todos) Add(items []todoItem) ([]Todo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	checked, err := checkItems(items, s.endOrderLocked())
+	end := s.endOrderLocked()
+	checked, err := checkItems(items, func(int) float64 { return end })
 	if err != nil {
 		return nil, err
 	}
@@ -298,7 +304,7 @@ func ParseTodos(raw json.RawMessage) ([]Todo, error) {
 	if args.Action != "" && args.Action != "set" {
 		return nil, fmt.Errorf("action %q carries no whole list", args.Action)
 	}
-	return checkItems(args.Todos, 0)
+	return checkItems(args.Todos, place)
 }
 
 // TodoProgress counts the completed tasks and names the one in progress.
@@ -323,7 +329,7 @@ var todoHelp = []helpTopic{
 	{name: "remove", text: "take the items an id names out of the list, archived ones too"},
 	{name: "list", text: "show the list; status filters to one state, archived included"},
 	{name: "renumber", text: "write order as 0, 1, 2… where the list stands; the ids are kept"},
-	{name: "order", text: "where an item sits: the list sorts by it; a middle value inserts between; left out, add goes at the end"},
+	{name: "order", text: "the list sorts by it; a middle value inserts between; left out, set takes the place given and add goes at the end"},
 	{name: "archived", text: "a soft delete: out of the list and the user's view, shown when asked for, back with update"},
 }
 

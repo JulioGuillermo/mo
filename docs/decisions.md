@@ -678,7 +678,7 @@
   id, which long lists need; `list` shows it, `renumber` writes the order as whole numbers.
 - Ids are given as items join and never reused; `set` gives every item a new one, so an id from
   before it is refused, never mistaken for another item. `order` sorts the list: a value in the
-  middle inserts between; left out, `add` joins at the end and `set` keeps the order given.
+  middle inserts between; left out, `set` takes the place given and `add` joins at the end.
 - `archived` is a soft delete: out of the list the model sees, back with `update`, gone with
   `remove`. The statuses models already know (`pending`, `in_progress`, `completed`) are kept;
   "done" and "doing" are taken too.
