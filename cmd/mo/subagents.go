@@ -50,7 +50,13 @@ func subagentBuilder(ctx context.Context, cfg config.Config, main chosenProvider
 			return nil, fmt.Errorf("subagent type %s: %w", info.Type, err)
 		}
 		own := env
-		own.Agents, own.Parent, own.Titles, own.UIs, own.Jobs, own.Peers = below, parent, nil, nil, nil, nil
+		own.Agents = below
+		own.Parent = parent
+		own.Titles = nil
+		own.UIs = nil
+		own.Jobs = nil
+		own.Peers = nil
+		own.Todos = tools.NewTodos()
 		registry := tools.NewRegistry(own, optionsFor(options, kind))
 		prompt := system + "\n\n" + team.Prompt(info, below != nil)
 		if kind.Prompt != "" {

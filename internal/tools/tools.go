@@ -108,6 +108,9 @@ type Env struct {
 	// Asides are the side questions of the conversation; without them
 	// there is no btw_log tool.
 	Asides *Asides
+	// Todos is the task list of the conversation; without it there is no
+	// todo tool.
+	Todos *Todos
 }
 
 // Resolve turns a path from the model into an absolute one, relative paths
@@ -166,7 +169,7 @@ func NewRegistry(env Env, options Options) *Registry {
 	env.ReadMaxSize = options.ReadMaxSize
 	registry := &Registry{env: env, options: options}
 	for _, tool := range append(builtinsWith(options.Searcher), options.Extra...) {
-		if Matches(options.Disabled, tool.Name) || (tool.Name == titleToolName && env.Titles == nil) || (tool.Name == "ui" && env.UIs == nil) || (tool.Name == AgentName && env.Agents == nil) || (tool.Name == TellParentName && env.Parent == nil) || (tool.Name == PeersName && env.Peers == nil) || (tool.Name == BtwLogName && env.Asides == nil) {
+		if unavailable(tool.Name, env, options) {
 			continue
 		}
 		if tool.Name == AgentName && len(options.AgentKinds) > 0 {
@@ -185,6 +188,31 @@ func NewRegistry(env Env, options Options) *Registry {
 	}
 	registry.tools = append(registry.tools, skillTools(options.Skills, options.SkillMode, options.SkillModes)...)
 	return registry
+}
+
+// unavailable tells whether a tool cannot run in this registry: the
+// settings disable it, or the environment lacks what it needs.
+func unavailable(name string, env Env, options Options) bool {
+	if Matches(options.Disabled, name) {
+		return true
+	}
+	switch name {
+	case titleToolName:
+		return env.Titles == nil
+	case "ui":
+		return env.UIs == nil
+	case AgentName:
+		return env.Agents == nil
+	case TellParentName:
+		return env.Parent == nil
+	case PeersName:
+		return env.Peers == nil
+	case BtwLogName:
+		return env.Asides == nil
+	case todoToolName:
+		return env.Todos == nil
+	}
+	return false
 }
 
 // BuiltinDescriptions maps every built-in tool to its default description.

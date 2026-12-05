@@ -152,6 +152,7 @@ func buildSession(ctx context.Context, workDir string, cfg config.Config, choice
 	env.Asides = loaded.asides
 	env.Recall = loaded.recall
 	env.UIs = loaded.uis
+	env.Todos = tools.NewTodos()
 	if *cfg.Peers.Enabled {
 		env.Peers = loaded.peers
 	}

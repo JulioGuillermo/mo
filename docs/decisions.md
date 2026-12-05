@@ -672,13 +672,20 @@
 
 ## Todo
 
-- The model sends the whole list on every `todo` call, with the statuses models already know
-  (`pending`, `in_progress`, `completed`); "done" and "doing" are taken too. A list that is all
-  sent at once cannot drift from a stored copy, and small models get it right more often than
-  edits by id.
-- The tool keeps no state: the list in force is the latest call's, read from the history. Resume,
-  rewind and fork therefore show the list as it was at that point with nothing else saved.
-- ~70 more tokens of tool definitions in full mode. `disabled = ["todo"]` takes them back.
+- The list lives in the conversation: `todo` keeps it, an id, a status and an order per item, and
+  every action answers with the list in force and how much is done, so the model never drifts from
+  it. `set` writes the whole list as before; `add`, `update` and `remove` act on single items by
+  id, which long lists need; `list` shows it, `renumber` writes the order as whole numbers.
+- Ids are given as items join and never reused; `set` gives every item a new one, so an id from
+  before it is refused, never mistaken for another item. `order` sorts the list: a value in the
+  middle inserts between; left out, `add` joins at the end and `set` keeps the order given.
+- `archived` is a soft delete: out of the list the model sees, back with `update`, gone with
+  `remove`. The statuses models already know (`pending`, `in_progress`, `completed`) are kept;
+  "done" and "doing" are taken too.
+- The list is kept per conversation, not saved past a restart yet; the side panel keeps reading the
+  latest whole-list call from the history, so resume, rewind and fork show the list as it was at
+  that point.
+- The tool definition is ~200 more tokens in full mode. `disabled = ["todo"]` takes it back.
 
 ## Colours
 
