@@ -456,8 +456,34 @@ func ago(when time.Time) string {
 // whileRunning are the commands that leave the conversation alone, so they
 // work while the model does: settings saved then apply when it finishes.
 var whileRunning = map[string]bool{
-	"help": true, "stop": true, "settings": true, "providers": true, "mcp": true, "plugins": true, "notify": true,
-	"sidebar": true, "tree": true, "vim": true, "jobs": true, "agents": true, "kill": true, "view": true, "git": true, "peers": true, "quit": true, "exit": true, "title": true, "model": true, "provider": true, "effort": true, "login": true, "logout": true, "usage": true, "voice": true, "btw": true, "btw!": true,
+	"help":      true,
+	"stop":      true,
+	"settings":  true,
+	"providers": true,
+	"mcp":       true,
+	"plugins":   true,
+	"notify":    true,
+	"sidebar":   true,
+	"tree":      true,
+	"vim":       true,
+	"jobs":      true,
+	"agents":    true,
+	"kill":      true,
+	"view":      true,
+	"git":       true,
+	"peers":     true,
+	"quit":      true,
+	"exit":      true,
+	"title":     true,
+	"model":     true,
+	"provider":  true,
+	"effort":    true,
+	"login":     true,
+	"logout":    true,
+	"usage":     true,
+	"voice":     true,
+	"btw":       true,
+	"btw!":      true,
 }
 
 // queue keeps a message written while the model works for its next step.
