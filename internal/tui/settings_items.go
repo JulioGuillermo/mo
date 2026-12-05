@@ -579,6 +579,15 @@ func contextItems(model, *settingsMenu) []settingItem {
 					huh.NewOption("all of it", string(config.ReasoningAll)),
 				).Value(&d.keepReasoning)
 		}},
+		{"Send the task list back", func(d *settingsDraft) string { return todoChoice(d.todoInject) }, func(d *settingsDraft) huh.Field {
+			return huh.NewSelect[string]().Title("Send the task list back").
+				Description("when the todo list goes back to the model with the conversation").
+				Options(
+					huh.NewOption("after compacting: the summary leaves it out, this keeps it", string(config.TodoInjectCompact)),
+					huh.NewOption("every turn: at the end of what the model is sent, never kept in the history", string(config.TodoInjectTurn)),
+					huh.NewOption("none: the model reads it with the todo tool when it wants", string(config.TodoInjectOff)),
+				).Value(&d.todoInject)
+		}},
 		{"System prompt", func(d *settingsDraft) string { return textValue(d.systemPrompt) }, func(d *settingsDraft) huh.Field {
 			return huh.NewText().Title("System prompt").Lines(12).Value(&d.systemPrompt)
 		}},
@@ -1049,6 +1058,17 @@ func reasoningChoice(choice string) string {
 		return "all"
 	}
 	return "this turn's"
+}
+
+// todoChoice is the mode of the task list in words for the settings list.
+func todoChoice(mode string) string {
+	switch config.TodoInject(mode) {
+	case config.TodoInjectOff:
+		return "none"
+	case config.TodoInjectTurn:
+		return "every turn"
+	}
+	return "after compacting"
 }
 
 func typesListed(listed bool) string {

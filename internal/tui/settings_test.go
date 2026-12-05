@@ -20,6 +20,7 @@ package tui
 // | SD-16 | Happy    | Choosing to drop old messages is saved; the default is not           | P1       |
 // | SD-17 | Happy    | Changed loop settings are saved, untouched ones and defaults are not | P1       |
 // | SD-18 | Error    | A loop repeat count below 2 is refused with the field name           | P2       |
+// | SD-19 | Happy    | Sending the task list back is saved only when it is not the default  | P1       |
 
 import (
 	"strings"
@@ -274,6 +275,22 @@ func TestLoopSetting(t *testing.T) {
 
 		if err == nil || !strings.Contains(err.Error(), "loop repeats") {
 			t.Errorf("err = %v", err)
+		}
+	})
+}
+
+func TestTodoInjectSetting(t *testing.T) {
+	t.Run("SD-19 sending the task list back is saved only when it is not the default", func(t *testing.T) {
+		untouched, _ := defaultDraft().applyTo(config.Config{Provider: "llama-server"}, nil)
+		defaulted := defaultDraft()
+		defaulted.todoInject = string(config.TodoInjectCompact)
+		compacting, _ := defaulted.applyTo(config.Config{Provider: "llama-server"}, nil)
+		turn := defaultDraft()
+		turn.todoInject = string(config.TodoInjectTurn)
+		eachTurn, _ := turn.applyTo(config.Config{Provider: "llama-server"}, nil)
+
+		if untouched.Context.Todo != "" || compacting.Context.Todo != "" || eachTurn.Context.Todo != config.TodoInjectTurn {
+			t.Errorf("untouched = %q compacting = %q each turn = %q", untouched.Context.Todo, compacting.Context.Todo, eachTurn.Context.Todo)
 		}
 	})
 }

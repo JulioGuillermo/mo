@@ -272,6 +272,19 @@ func (s *Todos) All() []Todo {
 	return s.sortedLocked()
 }
 
+// Note is the list as the model reads it, for the conversation to carry it
+// along when the history alone may lose it: what the model sees, the
+// archived out, with how much is done. It is empty when there is nothing
+// left to do, as a list with nothing to say carries no tokens.
+func (s *Todos) Note() string {
+	shown := s.List("")
+	done, _ := TodoProgress(shown)
+	if len(shown) == 0 || done == len(shown) {
+		return ""
+	}
+	return renderTodos(shown, s.Total()-len(shown))
+}
+
 // Total is how many items the list holds, the archived included.
 func (s *Todos) Total() int {
 	if s == nil {

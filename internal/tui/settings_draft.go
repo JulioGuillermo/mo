@@ -38,6 +38,7 @@ type settingsDraft struct {
 	compactAt     string
 	strategy      string
 	keepReasoning string
+	todoInject    string
 	systemPrompt  string
 	compactPrompt string
 	maxTokens     string
@@ -186,6 +187,7 @@ func draftFrom(cfg config.Config, provider, model string) *settingsDraft {
 		compactAt:     strconv.FormatFloat(*cfg.Context.CompactAt, 'f', -1, 64),
 		strategy:      cfg.Context.Strategy,
 		keepReasoning: string(cfg.Context.KeepReasoning),
+		todoInject:    string(cfg.Context.Todo),
 		systemPrompt:  cfg.SystemPrompt,
 		descriptions:  map[string]*string{},
 		memoryDir:     cfg.Memory.Dir,
@@ -386,6 +388,10 @@ func (d *settingsDraft) applyTo(layer config.Config, findings []detect.Finding) 
 	layer.Context.KeepReasoning = ""
 	if d.keepReasoning != string(defaults.Context.KeepReasoning) {
 		layer.Context.KeepReasoning = config.Reasoning(d.keepReasoning)
+	}
+	layer.Context.Todo = ""
+	if d.todoInject != string(defaults.Context.Todo) {
+		layer.Context.Todo = config.TodoInject(d.todoInject)
 	}
 	layer.SystemPrompt = unlessDefault(strings.TrimSpace(d.systemPrompt), agent.DefaultSystemPrompt)
 	layer.Memory.Dir = unlessDefault(strings.TrimSpace(d.memoryDir), defaults.Memory.Dir)

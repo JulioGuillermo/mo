@@ -36,6 +36,7 @@ package config
 // | CF-33 | Edge     | Set under both names, the new one's is kept                          | P1       |
 // | CF-34 | Happy    | render.icons takes nerd, emoji or text, and refuses another         | P1       |
 // | CF-35 | Happy    | [voice] defaults to text+audio, played at the end and saved; a file changes each part, an unknown mode is refused | P0 |
+// | CF-36 | Happy    | The task list goes back after compacting by default; the three choices are read and another is refused | P0 |
 
 import (
 	"fmt"
@@ -649,6 +650,37 @@ func TestVoiceSettings(t *testing.T) {
 		writeConfig(t, filepath.Join(configHome, "mo", "config.toml"), "[voice]\nmode = \"sing\"\n")
 		if _, err := Load(t.TempDir()); err == nil || !strings.Contains(err.Error(), "text+audio, audio or auto") {
 			t.Errorf("an unknown mode was taken: %v", err)
+		}
+	})
+
+	t.Run("CF-36 the task list goes back after compacting by default; the three choices are read and another is refused", func(t *testing.T) {
+		load := func(t *testing.T, content string) (Config, error) {
+			t.Helper()
+			configHome := isolatedHome(t)
+			writeConfig(t, filepath.Join(configHome, "mo", "config.toml"), content)
+			return Load(t.TempDir())
+		}
+		defaults, err := load(t, "")
+		if err != nil || defaults.Context.Todo != TodoInjectCompact {
+			t.Errorf("defaults %+v err = %v", defaults.Context, err)
+		}
+
+		cases := map[string]TodoInject{
+			"[context]\ntodo = \"off\"\n":     TodoInjectOff,
+			"[context]\ntodo = \"compact\"\n": TodoInjectCompact,
+			"[context]\ntodo = \"turn\"\n":    TodoInjectTurn,
+		}
+		for content, want := range cases {
+			cfg, err := load(t, content)
+			if err != nil || cfg.Context.Todo != want {
+				t.Errorf("%q: %q, err = %v, want %q", content, cfg.Context.Todo, err, want)
+			}
+		}
+
+		for _, content := range []string{"[context]\ntodo = \"sometimes\"\n", "[context]\ntodo = 2\n"} {
+			if _, err := load(t, content); err == nil {
+				t.Errorf("%q was taken", content)
+			}
 		}
 	})
 }

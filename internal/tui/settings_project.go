@@ -63,6 +63,7 @@ var projectFields = map[string]projectField{
 	"Make room at":                         {"context.compact_at", func(d *settingsDraft) any { return &d.compactAt }},
 	"To make room":                         {"context.strategy", func(d *settingsDraft) any { return &d.strategy }},
 	"Send reasoning back":                  {"context.keep_reasoning", func(d *settingsDraft) any { return &d.keepReasoning }},
+	"Send the task list back":              {"context.todo", func(d *settingsDraft) any { return &d.todoInject }},
 	"System prompt":                        {"system_prompt", func(d *settingsDraft) any { return &d.systemPrompt }},
 	"Summary prompt":                       {"context.compact_prompt", func(d *settingsDraft) any { return &d.compactPrompt }},
 	"Watch for loops":                      {"loop.enabled", func(d *settingsDraft) any { return &d.loopEnabled }},

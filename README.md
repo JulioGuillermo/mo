@@ -274,6 +274,8 @@ compact_prompt = ""        # empty: built-in summary prompt; /compact <instructi
                            # /compact between turns sums everything up; compacting on its own, mid-turn, keeps the
                            # turn in progress whole when it is small. Sizes are estimated with the bytes a token
                            # took in the provider's last count
+todo = "compact"           # when the todo list goes back to the model: compact: after compacting · turn: at the
+                           # end of every request, never kept in the history · off: only with todo list
 
 [loop]
 enabled = true             # watch for a model going round in circles
@@ -412,7 +414,8 @@ shows in a side panel beside the conversation, whole, with the background jobs; 
 above the input while a task is left. With `sidebar = "on"` the panel shows on a narrow or vertical
 terminal too, as long as the conversation keeps 30 columns. `/sidebar` hides or shows it for the
 session, and `/sidebar auto|on|off` picks the mode. The list is kept while the conversation goes
-on, saved with it, and back on `/resume`; `/new` starts a clear one.
+on, saved with it, and back on `/resume`; `/new` starts a clear one. `context.todo` says when it
+goes back to the model: after compacting by default, or at the end of every request with `turn`.
 
 `/tree` shows the files of the project at the left of the conversation, until `/tree off`; it never
 opens by itself. ctrl+t goes to it and back, enter or a click opens a file in the viewer while the

@@ -155,6 +155,7 @@ func (a *Agent) compact(ctx context.Context, hooks Hooks, instruction string, mi
 	if hooks.OnContextCut != nil {
 		hooks.OnContextCut(whole)
 	}
+	a.tellTodos()
 	if hooks.OnCompact != nil {
 		hooks.OnCompact(before, a.sizeAfterCompaction)
 	}

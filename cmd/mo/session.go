@@ -392,6 +392,7 @@ func newAgent(cfg config.Config, chosen chosenProvider, registry *tools.Registry
 		CompactPrompt: cfg.Context.CompactPrompt,
 		Strategy:      cfg.Context.Strategy,
 		KeepReasoning: agent.Reasoning(cfg.Context.KeepReasoning),
+		TodoInject:    agent.TodoInject(cfg.Context.Todo),
 		Permissions:   policy,
 		EarlyCalls:    cfg.Tools.Calls != "reply",
 		Loop: agent.LoopGuard{

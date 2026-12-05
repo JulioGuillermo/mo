@@ -686,6 +686,12 @@
   menu all read the list the tool keeps, so what the user sees is what the model has now. A
   conversation saves the list with the session and puts it back on resume, `/new` clears it. A
   subagent's own list is not saved: it is the plan of a run that is over when the run is.
+- `context.todo` says when the list goes back to the model, as the history alone may lose it:
+  `compact` (the default) puts it in the conversation after a compaction, `turn` sends it at the
+  end of every request, and `off` leaves it to `todo list`. Nothing goes when the list is empty or
+  all of it is done. With `turn` it is kept out of the history on purpose: the list changes from
+  one step to the next, and keeping it would send it once per step and break the cache of what
+  came before.
 - The tool definition is ~200 more tokens in full mode. `disabled = ["todo"]` takes it back.
 
 ## Colours

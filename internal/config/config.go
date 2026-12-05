@@ -138,12 +138,42 @@ func (r Reasoning) Valid() bool {
 	return r == ReasoningOff || r == ReasoningTurn || r == ReasoningAll
 }
 
+// TodoInject is when the task list goes back to the model with the
+// conversation: "off", none; "compact", after the context is made room for;
+// or "turn", with every request, at its end.
+type TodoInject string
+
+const (
+	TodoInjectOff     TodoInject = "off"
+	TodoInjectCompact TodoInject = "compact"
+	TodoInjectTurn    TodoInject = "turn"
+)
+
+// UnmarshalTOML reads a choice.
+func (t *TodoInject) UnmarshalTOML(data any) error {
+	value, ok := data.(string)
+	if !ok {
+		return fmt.Errorf("todo %v: use off, compact or turn", data)
+	}
+	*t = TodoInject(value)
+	return nil
+}
+
+// Valid tells whether it is one of the three choices.
+func (t TodoInject) Valid() bool {
+	return t == TodoInjectOff || t == TodoInjectCompact || t == TodoInjectTurn
+}
+
 type Context struct {
 	Window        int       `toml:"window,omitzero"`
 	CompactAt     *float64  `toml:"compact_at,omitempty"`
 	CompactPrompt string    `toml:"compact_prompt,omitempty"`
 	Strategy      string    `toml:"strategy,omitempty"`
 	KeepReasoning Reasoning `toml:"keep_reasoning,omitempty"`
+	// Todo is when the task list of the todo tool goes back to the model,
+	// as the history alone may lose it: compact keeps it past a compaction,
+	// turn sends it with every request.
+	Todo TodoInject `toml:"todo,omitempty"`
 }
 
 // Notify says when mo calls the user back and how: at the end of a turn,
@@ -656,7 +686,7 @@ func Defaults() Config {
 			Btw:          []string{"read", "grep", "ls", "git", "web_fetch", "web_search", "tool_search", "tool_list", "btw_log"},
 			BtwBang:      []string{"*"},
 		},
-		Context:      Context{CompactAt: ptr(0.75), Strategy: "compact", KeepReasoning: ReasoningTurn},
+		Context:      Context{CompactAt: ptr(0.75), Strategy: "compact", KeepReasoning: ReasoningTurn, Todo: TodoInjectCompact},
 		Memory:       Memory{Dir: defaultMemoryDir()},
 		Skills:       Skills{Mode: tools.ModeFull},
 		Instructions: Instructions{Enabled: ptr(true), Files: []string{"AGENTS.md", "AGENT.md"}},
@@ -828,6 +858,9 @@ func validate(cfg Config) error {
 	}
 	if !cfg.Context.KeepReasoning.Valid() {
 		return fmt.Errorf("context.keep_reasoning %q: use off, turn or all", cfg.Context.KeepReasoning)
+	}
+	if !cfg.Context.Todo.Valid() {
+		return fmt.Errorf("context.todo %q: use off, compact or turn", cfg.Context.Todo)
 	}
 	if err := validateAgents(cfg.Agents); err != nil {
 		return err
@@ -1172,6 +1205,7 @@ func mergeHarmless(base, layer Config) Config {
 	base.Context.CompactPrompt = override(base.Context.CompactPrompt, layer.Context.CompactPrompt)
 	base.Context.Strategy = override(base.Context.Strategy, layer.Context.Strategy)
 	base.Context.KeepReasoning = override(base.Context.KeepReasoning, layer.Context.KeepReasoning)
+	base.Context.Todo = override(base.Context.Todo, layer.Context.Todo)
 	base.Render.Images = override(base.Render.Images, layer.Render.Images)
 	base.Render.Background = override(base.Render.Background, layer.Render.Background)
 	base.Render.Sidebar = override(base.Render.Sidebar, layer.Render.Sidebar)

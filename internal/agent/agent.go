@@ -72,6 +72,10 @@ type Agent struct {
 	// with the conversation; none, which is also the zero value, only shows
 	// it and saves tokens.
 	KeepReasoning Reasoning
+	// TodoInject is when the task list of the todo tool goes back to the
+	// model with the conversation, as the history alone may lose it; none,
+	// which is also the zero value, never does.
+	TodoInject TodoInject
 
 	Loop LoopGuard
 	// inReply is the reply being written with the calls it ran so far and
@@ -637,7 +641,7 @@ func (a *Agent) sentHistory() []llm.Message {
 			sent[i].Thinking = nil
 		}
 	}
-	return sent
+	return append(sent, a.sentTodos()...)
 }
 
 // TakeConversation moves the conversation of another agent into this one,

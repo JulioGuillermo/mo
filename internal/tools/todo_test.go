@@ -14,6 +14,7 @@ package tools
 // | TD-10 | Happy    | The summary is the progress of a whole list, the action for the rest              | P2       |
 // | TD-11 | Happy    | A list put back keeps its items and ids; the next id goes past them               | P1       |
 // | TD-12 | Edge     | Without a list in the environment there is no todo tool                           | P1       |
+// | TD-13 | Happy    | Note is the list as the model reads it, and nothing when there is none to do      | P1       |
 
 import (
 	"context"
@@ -267,6 +268,32 @@ func TestTodo(t *testing.T) {
 		output, isError := todoRun(t, bare, `{"action":"list"}`)
 		if !isError || !strings.Contains(output, `unknown tool "todo"`) {
 			t.Errorf("bare = %q", output)
+		}
+	})
+
+	t.Run("TD-13 note is the list as the model reads it, and nothing when there is none to do", func(t *testing.T) {
+		store := NewTodos()
+		if _, err := store.Set([]TodoItem{{Text: "done one", Status: TodoCompleted}, {Text: "waiting"}, {Text: "kept away", Status: TodoArchived}}); err != nil {
+			t.Fatal(err)
+		}
+		note := store.Note()
+		if !strings.Contains(note, "#2 [ ] waiting") || strings.Contains(note, "kept away") || !strings.Contains(note, "1 of 2 done") {
+			t.Errorf("note = %q", note)
+		}
+
+		for name, list := range map[string]*Todos{"empty": NewTodos(), "all done": func() *Todos {
+			done := NewTodos()
+			if _, err := done.Set([]TodoItem{{Text: "done one", Status: TodoCompleted}}); err != nil {
+				t.Fatal(err)
+			}
+			return done
+		}()} {
+			if text := list.Note(); text != "" {
+				t.Errorf("%s note = %q", name, text)
+			}
+		}
+		if text := (*Todos)(nil).Note(); text != "" {
+			t.Errorf("no list note = %q", text)
 		}
 	})
 }
