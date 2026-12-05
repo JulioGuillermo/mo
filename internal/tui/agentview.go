@@ -16,7 +16,6 @@ import (
 	"github.com/jg/mo/internal/agent"
 	"github.com/jg/mo/internal/llm"
 	"github.com/jg/mo/internal/team"
-	"github.com/jg/mo/internal/tools"
 )
 
 const agentViewHelp = "message for %s · enter sends · esc stops it · ctrl+x closes"
@@ -33,10 +32,9 @@ type agentView struct {
 	top      int
 	scrolled bool
 	notice   string
-	// blocks are its conversation drawn, from history messages at width;
-	// todos its task list.
+	// blocks is its conversation drawn, from history messages at width;
+	// its task list is read from its own store as it is drawn.
 	blocks  []block
-	todos   []tools.Todo
 	history int
 	width   int
 }
@@ -110,7 +108,7 @@ func (m *model) refreshAgentView() {
 			drawn.blocks[i].redraw(drawn.blocks[i].open)
 		}
 	}
-	view.blocks, view.todos = drawn.blocks, drawn.todos
+	view.blocks = drawn.blocks
 	view.history, view.width = len(history), width
 }
 
@@ -133,7 +131,7 @@ func (m model) lens() model {
 	v.agentView, v.lensOf, v.popup, v.shownSpeeds = nil, view.id, nil, nil
 	v.leftTree, v.leftChanges, v.leftMode = nil, nil, ""
 	v.height = max(m.height-1, 3)
-	v.blocks, v.todos = view.blocks, view.todos
+	v.blocks = view.blocks
 	v.top, v.scrolled = view.top, view.scrolled
 	v.input = view.input
 	v.queued = nil

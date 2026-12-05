@@ -682,9 +682,10 @@
 - `archived` is a soft delete: out of the list the model sees, back with `update`, gone with
   `remove`. The statuses models already know (`pending`, `in_progress`, `completed`) are kept;
   "done" and "doing" are taken too.
-- The list is kept per conversation, not saved past a restart yet; the side panel keeps reading the
-  latest whole-list call from the history, so resume, rewind and fork show the list as it was at
-  that point.
+- The list is kept per conversation, not read from the history: the panel, the sidebar and the task
+  menu all read the list the tool keeps, so what the user sees is what the model has now. A
+  conversation saves the list with the session and puts it back on resume, `/new` clears it. A
+  subagent's own list is not saved: it is the plan of a run that is over when the run is.
 - The tool definition is ~200 more tokens in full mode. `disabled = ["todo"]` takes it back.
 
 ## Colours

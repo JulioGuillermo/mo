@@ -239,11 +239,12 @@ func (m model) sidebarLines() ([]string, []region) {
 		add(header)
 		sections++
 	}
-	if len(m.todos) > 0 {
-		done, _ := tools.TodoProgress(m.todos)
-		section(paint(colors.title).Bold(true).Render("Tasks") + paint(colors.dim).Render(fmt.Sprintf("  %d/%d", done, len(m.todos))))
+	todos := m.todoStore().List("")
+	if len(todos) > 0 {
+		done, _ := tools.TodoProgress(todos)
+		section(paint(colors.title).Bold(true).Render("Tasks") + paint(colors.dim).Render(fmt.Sprintf("  %d/%d", done, len(todos))))
 	}
-	for i, todo := range m.todos {
+	for i, todo := range todos {
 		first := len(lines)
 		switch todo.Status {
 		case tools.TodoCompleted:

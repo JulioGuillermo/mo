@@ -249,8 +249,6 @@ type model struct {
 	// focused is whether the terminal has the focus, as it reports it; mo
 	// starts as if it had.
 	focused bool
-	// todos is the model's task list, from its latest todo call.
-	todos []tools.Todo
 	// terminalCopies is whether the terminal copies any type of data
 	// itself, with kitty's clipboard protocol: files and images too, over
 	// SSH as well.
@@ -694,7 +692,6 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case toolStartMsg:
-		m.followTodos(msg.call)
 		m.formingStarted(msg.call.ID, msg.call.Name)
 		m.addTool(msg.call, msg.summary)
 		running := msg.call

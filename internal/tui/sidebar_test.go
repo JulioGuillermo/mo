@@ -36,10 +36,13 @@ func sidebarModel(t *testing.T, width int) model {
 	jobs := tools.NewJobs(t.TempDir())
 	jobs.SetConversation("c1")
 	t.Cleanup(jobs.Close)
-	m.session.Agent = &agent.Agent{Tools: tools.NewRegistry(tools.Env{WorkDir: t.TempDir(), Jobs: jobs}, tools.Options{})}
+	todos := tools.NewTodos()
+	m.session.Agent = &agent.Agent{Tools: tools.NewRegistry(tools.Env{WorkDir: t.TempDir(), Jobs: jobs, Todos: todos}, tools.Options{})}
 	m.width, m.height = width, 30
 	m.printer.setWidth(m.mainWidth())
-	m.todos = []tools.Todo{{Text: "read the code", Status: "completed"}, {Text: "write the sidebar with a long task name that wraps", Status: "in_progress"}}
+	setTodos(t, todos,
+		tools.TodoItem{Text: "read the code", Status: "completed"},
+		tools.TodoItem{Text: "write the sidebar with a long task name that wraps", Status: "in_progress"})
 	_, _ = jobs.Start(tools.Env{WorkDir: t.TempDir()}, "sleep 30")
 	return m
 }
@@ -229,7 +232,7 @@ func TestSidebarSections(t *testing.T) {
 	t.Run("a section shows once it has something; with nothing, one line says so", func(t *testing.T) {
 		m := sidebarModel(t, 140)
 		withJob := ansi.Strip(m.sidebar(30))
-		m.todos = nil
+		m.todoStore().Restore(nil)
 		onlyJob := ansi.Strip(m.sidebar(30))
 		m.session.Agent = &agent.Agent{}
 		empty := ansi.Strip(m.sidebar(30))

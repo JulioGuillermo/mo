@@ -134,13 +134,14 @@ func (m model) killFromMenu(id int) (tea.Model, tea.Cmd) {
 	return m.emit(m.printer.Note(fmt.Sprintf("job %d killed", id)))
 }
 
-// taskMenu changes the state of one of the model's tasks or deletes it, and
-// tells the model at its next step.
+// taskMenu changes the state of one of the model's tasks or deletes it, in
+// the list itself, and tells the model at its next step.
 func (m model) taskMenu(index int) (tea.Model, tea.Cmd) {
-	if index >= len(m.todos) {
+	todos := m.todoStore().List("")
+	if index >= len(todos) {
 		return m, nil
 	}
-	todo := m.todos[index]
+	todo := todos[index]
 	var options []huh.Option[string]
 	for _, state := range []struct{ status, label string }{
 		{tools.TodoPending, "mark it pending"}, {tools.TodoInProgress, "mark it in progress"}, {tools.TodoCompleted, "mark it done"},
@@ -156,35 +157,49 @@ func (m model) taskMenu(index int) (tea.Model, tea.Cmd) {
 		})
 }
 
-// editTask applies a change to a task, made by the user, and keeps a note
-// with the whole list for the model.
+// editTask changes one task of the list itself, as the model's own todo
+// calls do, and tells the model what the user did, with the list after it.
 func (m model) editTask(index int, choice string) (tea.Model, tea.Cmd) {
-	if index >= len(m.todos) {
+	todos := m.todoStore().List("")
+	if index >= len(todos) {
 		return m, nil
 	}
-	todos := slices.Clone(m.todos)
-	what := ""
-	if choice == "delete" {
-		what = "deleted the task " + fmt.Sprintf("%q", todos[index].Text)
-		todos = slices.Delete(todos, index, index+1)
-	} else {
-		todos[index].Status = choice
-		what = fmt.Sprintf("marked the task %q %s", todos[index].Text, choice)
+	todo := todos[index]
+	what, err := m.changeTask(todo, choice)
+	if err != nil {
+		return m.emitError(err)
 	}
-	m.todos = todos
-	if m.session.Agent != nil {
-		m.session.Agent.Tell("The user " + what + ". Your task list is now:\n" + todoList(todos) + "\nSend it whole with todo next time you change it.")
-	}
+	// The list is the model's own, so it reads the change at its next todo
+	// call; the note says what happened, so it does not undo it.
+	m.session.Agent.Tell("The user " + what + ". Your task list is now:\n" + todoList(m.todoStore().List("")) + "\nSend it whole with todo next time you change it.")
 	return m, nil
 }
 
+// changeTask writes what the user picked for one task into the list, and
+// says what was done, in words for the model.
+func (m model) changeTask(todo tools.Todo, choice string) (string, error) {
+	store := m.todoStore()
+	if choice == "delete" {
+		if _, err := store.Remove([]int{todo.ID}); err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("deleted the task #%d %q", todo.ID, todo.Text), nil
+	}
+	if _, err := store.Update([]tools.TodoItem{{ID: todo.ID, Status: choice}}); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("marked the task #%d %q %s", todo.ID, todo.Text, choice), nil
+}
+
+// todoList is the task list as a note to the model: each task with its id,
+// to name it in an update or a remove.
 func todoList(todos []tools.Todo) string {
 	if len(todos) == 0 {
 		return "(empty)"
 	}
 	var lines []string
 	for _, todo := range todos {
-		lines = append(lines, fmt.Sprintf("- [%s] %s", todo.Status, todo.Text))
+		lines = append(lines, fmt.Sprintf("#%d [%s] %s", todo.ID, todo.Status, todo.Text))
 	}
 	return strings.Join(lines, "\n")
 }

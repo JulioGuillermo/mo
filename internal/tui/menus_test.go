@@ -106,10 +106,10 @@ func TestContextMenus(t *testing.T) {
 		m.session.Agent.Run(t.Context(), "go on", agent.Hooks{})
 
 		told := m.session.Agent.History[0].Text
-		if len(m.todos) != 1 || m.todos[0].Status != tools.TodoPending {
-			t.Errorf("todos = %+v", m.todos)
+		if list := m.todoStore().List(""); len(list) != 1 || list[0].Status != tools.TodoPending {
+			t.Errorf("todos = %+v", list)
 		}
-		if !strings.Contains(told, `marked the task "read the code" pending`) || !strings.Contains(told, `deleted the task "write the sidebar`) || !strings.Contains(told, "- [pending] read the code") {
+		if !strings.Contains(told, `marked the task #1 "read the code" pending`) || !strings.Contains(told, `deleted the task #2 "write the sidebar`) || !strings.Contains(told, "#1 [pending] read the code") {
 			t.Errorf("told:\n%s", told)
 		}
 	})
@@ -131,9 +131,11 @@ func TestContextMenus(t *testing.T) {
 
 	t.Run("CM-04 the panel scrolls with the wheel when its tasks and jobs do not fit, saying how many are hidden", func(t *testing.T) {
 		m := sidebarModel(t, 140)
+		var items []tools.TodoItem
 		for i := range 30 {
-			m.todos = append(m.todos, tools.Todo{Text: fmt.Sprintf("task number %d", i), Status: tools.TodoPending})
+			items = append(items, tools.TodoItem{Text: fmt.Sprintf("task number %d", i), Status: tools.TodoPending})
 		}
+		setTodos(t, m.todoStore(), items...)
 		top := ansi.Strip(m.sidebar(20))
 		updated, _ := m.Update(tea.MouseWheelMsg(tea.Mouse{X: m.mainWidth() + 3, Y: 5, Button: tea.MouseWheelDown}))
 		scrolledDown := ansi.Strip(updated.(model).sidebar(20))

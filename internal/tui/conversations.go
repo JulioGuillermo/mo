@@ -122,7 +122,7 @@ func (m *model) conversationRecord(history []llm.Message) (sessions.Record, bool
 	if kept := m.session.Agent.Tools.Asides(); kept != nil {
 		asides = kept.All()
 	}
-	record := sessions.Record{History: history, Agents: agents, Asides: asides, Info: sessions.Info{
+	record := sessions.Record{History: history, Agents: agents, Asides: asides, Todos: m.todoStore().All(), Info: sessions.Info{
 		ID: m.thread.id, WorkDir: config.ProjectKey(m.session.WorkDir), Title: m.thread.title,
 		Parent: m.thread.parent, Forked: m.thread.forked, Prompts: len(prompts),
 		Created: m.thread.created, Updated: now, Usage: m.session.Agent.LastUsage,
@@ -346,6 +346,7 @@ func (m model) resume(msg resumedMsg) (tea.Model, tea.Cmd) {
 	if asides := m.session.Agent.Tools.Asides(); asides != nil {
 		asides.Restore(record.Asides)
 	}
+	m.todoStore().Restore(record.Todos)
 	uploads := m.replay(record.History)
 	m.scrolled = false
 	updated, cmd := m.emit(m.printer.Note(fmt.Sprintf("resumed: %s · %d prompts · %s", orDefault(record.Title, record.ID), record.Prompts, ago(record.Updated))))
@@ -420,9 +421,9 @@ func (m *model) newConversation() {
 	if asides := m.session.Agent.Tools.Asides(); asides != nil {
 		asides.Restore(nil)
 	}
+	m.todoStore().Restore(nil)
 	m.thread = conversation{}
 	m.trackThread()
-	m.todos = nil
 	// The screen starts clear too: what was said stays in /resume.
 	m.blocks = nil
 	m.scrolled = false

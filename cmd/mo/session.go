@@ -45,6 +45,9 @@ type extensions struct {
 	// titles renames the conversation from the title tool; nil when mo
 	// answers once.
 	titles *tools.Titles
+	// todos is the task list of the conversation, kept across settings
+	// changes; one of its own when mo answers once.
+	todos *tools.Todos
 	// asides are the side questions /btw asks, for btw_log; nil when mo
 	// answers once.
 	asides *tools.Asides
@@ -152,7 +155,11 @@ func buildSession(ctx context.Context, workDir string, cfg config.Config, choice
 	env.Asides = loaded.asides
 	env.Recall = loaded.recall
 	env.UIs = loaded.uis
-	env.Todos = tools.NewTodos()
+	if loaded.todos == nil {
+		// A run that answers once has no conversation to keep the list for.
+		loaded.todos = tools.NewTodos()
+	}
+	env.Todos = loaded.todos
 	if *cfg.Peers.Enabled {
 		env.Peers = loaded.peers
 	}

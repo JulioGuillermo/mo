@@ -266,6 +266,14 @@ func (r *Registry) Asides() *Asides {
 	return r.env.Asides
 }
 
+// Todos is the task list of the conversation, or nil, also for no registry.
+func (r *Registry) Todos() *Todos {
+	if r == nil {
+		return nil
+	}
+	return r.env.Todos
+}
+
 // Titles renames the conversation, or nil, also for no registry.
 func (r *Registry) Titles() *Titles {
 	if r == nil {

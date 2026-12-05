@@ -411,7 +411,8 @@ their first 8 KB, stops a file at its first match when only names are asked, and
 shows in a side panel beside the conversation, whole, with the background jobs; on a narrower one,
 above the input while a task is left. With `sidebar = "on"` the panel shows on a narrow or vertical
 terminal too, as long as the conversation keeps 30 columns. `/sidebar` hides or shows it for the
-session, and `/sidebar auto|on|off` picks the mode.
+session, and `/sidebar auto|on|off` picks the mode. The list is kept while the conversation goes
+on, saved with it, and back on `/resume`; `/new` starts a clear one.
 
 `/tree` shows the files of the project at the left of the conversation, until `/tree off`; it never
 opens by itself. ctrl+t goes to it and back, enter or a click opens a file in the viewer while the

@@ -28,6 +28,20 @@ type Record struct {
 	Agents []AgentRecord `json:"agents,omitempty"`
 	// Asides are the side questions asked with /btw, kept out of History.
 	Asides []Aside `json:"asides,omitempty"`
+	// Todos are the tasks of the model's list, as the todo tool kept them,
+	// the archived ones too.
+	Todos []Todo `json:"todos,omitempty"`
+}
+
+// Todo is one task of the model's list, as it was kept: an id the actions
+// of the list refer to, its text, its status, and where it sits, by its
+// order. tools.Todo is this type, so a record holds a list without
+// importing tools.
+type Todo struct {
+	ID     int     `json:"id,omitempty"`
+	Text   string  `json:"text"`
+	Status string  `json:"status"`
+	Order  float64 `json:"order,omitempty"`
 }
 
 // Aside is a side question asked with /btw, or a side task with /btw!: what

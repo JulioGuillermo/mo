@@ -204,6 +204,17 @@ func (t *Team) Permissions(id int) *permissions.Policy {
 	return nil
 }
 
+// Todos is the task list a subagent keeps for itself, nil before it was
+// made or when it is not listed.
+func (t *Team) Todos(id int) *tools.Todos {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if m := t.find(id); m != nil && m.agent != nil {
+		return m.agent.Tools.Todos()
+	}
+	return nil
+}
+
 // History is what a subagent did, as last seen.
 func (t *Team) History(id int) []llm.Message {
 	t.mu.Lock()

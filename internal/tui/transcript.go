@@ -318,7 +318,6 @@ func (m *model) clickDetails(y int) bool {
 func (m *model) replay(history []llm.Message) string {
 	var uploads strings.Builder
 	m.blocks = nil
-	m.todos = m.todosFrom(history)
 	printer := m.printer
 	for i, message := range history {
 		m.replayAsides(i, i+1)

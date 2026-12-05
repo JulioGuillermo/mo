@@ -12,7 +12,7 @@ package tools
 // | TD-08 | Happy    | archived is a soft delete: out of the answers, back with update, gone with remove | P0       |
 // | TD-09 | Happy    | help explains each action, and one topic whole                                    | P2       |
 // | TD-10 | Happy    | The summary is the progress of a whole list, the action for the rest              | P2       |
-// | TD-11 | Edge     | ParseTodos reads a whole-list call, refuses one acting on single items            | P1       |
+// | TD-11 | Happy    | A list put back keeps its items and ids; the next id goes past them               | P1       |
 // | TD-12 | Edge     | Without a list in the environment there is no todo tool                           | P1       |
 
 import (
@@ -69,12 +69,19 @@ func TestTodo(t *testing.T) {
 	})
 
 	t.Run("TD-03 common other names for a status are taken; unknown ones are refused", func(t *testing.T) {
-		todos, err := ParseTodos(json.RawMessage(`{"todos":[{"text":"a","status":"done"},{"text":"b","status":"doing"}]}`))
-		_, refused := ParseTodos(json.RawMessage(`{"todos":[{"text":"a","status":"maybe"}]}`))
-		_, empty := ParseTodos(json.RawMessage(`{"todos":[{"text":" ","status":"pending"}]}`))
+		registry := todoRegistry(t)
+		shown, err := todoRun(t, registry, `{"todos":[{"text":"a","status":"done"},{"text":"b","status":"doing"}]}`)
+		refused, unknown := todoRun(t, registry, `{"todos":[{"text":"a","status":"maybe"}]}`)
+		blank, empty := todoRun(t, registry, `{"todos":[{"text":" ","status":"pending"}]}`)
 
-		if err != nil || todos[0].Status != TodoCompleted || todos[1].Status != TodoInProgress || refused == nil || empty == nil {
-			t.Errorf("todos = %+v err = %v refused = %v empty = %v", todos, err, refused, empty)
+		if err || !strings.Contains(shown, "#1 [x] a") || !strings.Contains(shown, "#2 [>] b") {
+			t.Errorf("shown = %q err = %v", shown, err)
+		}
+		if !unknown || !strings.Contains(refused, "use pending, in_progress, completed or archived") {
+			t.Errorf("refused = %q", refused)
+		}
+		if !empty || !strings.Contains(blank, "todo 1 has no text") {
+			t.Errorf("blank = %q", blank)
 		}
 	})
 
@@ -234,14 +241,24 @@ func TestTodo(t *testing.T) {
 		}
 	})
 
-	t.Run("TD-11 ParseTodos reads a whole-list call, refuses one acting on single items", func(t *testing.T) {
-		whole, err := ParseTodos(json.RawMessage(`{"action":"set","todos":[{"text":"a","status":"pending"}]}`))
-		if err != nil || len(whole) != 1 || whole[0].Text != "a" {
-			t.Errorf("whole = %+v err = %v", whole, err)
+	t.Run("TD-11 a list put back keeps its items and ids; the next id goes past them", func(t *testing.T) {
+		saved := NewTodos()
+		if _, err := saved.Set([]TodoItem{{Text: "one"}, {Text: "two"}}); err != nil {
+			t.Fatal(err)
 		}
-		acting, err := ParseTodos(json.RawMessage(`{"action":"update","todos":[{"id":1,"status":"completed"}]}`))
-		if err == nil || acting != nil {
-			t.Errorf("acting call parsed: %+v %v", acting, err)
+		if _, err := saved.Update([]TodoItem{{ID: 2, Status: TodoArchived}}); err != nil {
+			t.Fatal(err)
+		}
+		kept := saved.All()
+
+		fresh := NewTodos()
+		fresh.Restore(kept)
+		if len(fresh.List("")) != 1 || fresh.List("")[0].ID != 1 || fresh.Total() != 2 {
+			t.Errorf("put back %+v", fresh.All())
+		}
+		added, err := fresh.Add([]TodoItem{{Text: "three"}})
+		if err != nil || added[2].ID != 3 {
+			t.Errorf("added %+v err = %v", added, err)
 		}
 	})
 

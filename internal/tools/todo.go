@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+
+	"github.com/jg/mo/internal/sessions"
 )
 
 // Todo statuses, as models know them from other agents, and archived: a
@@ -24,19 +26,16 @@ const (
 const todoToolName = "todo"
 
 // Todo is one task of the model's list: an id the other actions refer to,
-// its text, its status, and where it sits, by its order.
-type Todo struct {
-	ID     int     `json:"id,omitempty"`
-	Text   string  `json:"text"`
-	Status string  `json:"status"`
-	Order  float64 `json:"order,omitempty"`
-}
+// its text, its status, and where it sits, by its order. It is the type a
+// conversation is saved with, so a record holds a list without importing
+// tools.
+type Todo = sessions.Todo
 
-// todoItem is one item as a call writes it: the id says which item an
+// TodoItem is one item as a call writes it: the id says which item an
 // update or a remove acts on; add and set leave it out, the list gives
 // ids. An order left out is the place given in set, and joins at the
 // end in add.
-type todoItem struct {
+type TodoItem struct {
 	ID     int      `json:"id"`
 	Text   string   `json:"text"`
 	Status string   `json:"status"`
@@ -63,7 +62,7 @@ func todoStatus(status string) (string, error) {
 // checkItems makes the items of a call whole, each in turn: its text
 // trimmed and not empty, its status known, its order the one given or,
 // when left out, the one def gives for its place.
-func checkItems(items []todoItem, def func(i int) float64) ([]Todo, error) {
+func checkItems(items []TodoItem, def func(i int) float64) ([]Todo, error) {
 	checked := make([]Todo, 0, len(items))
 	for i, item := range items {
 		text := strings.TrimSpace(item.Text)
@@ -89,7 +88,8 @@ func place(i int) float64 { return float64(i) }
 
 // Todos is the task list of one conversation: the list in force, which
 // every action works on and every answer shows the rest of. Ids are given
-// as items join, and never reused.
+// as items join, and never reused. A nil *Todos is no list: it reads as an
+// empty one, as a conversation without one reads.
 type Todos struct {
 	mu    sync.Mutex
 	items []Todo
@@ -99,10 +99,26 @@ type Todos struct {
 // NewTodos makes an empty list.
 func NewTodos() *Todos { return &Todos{next: 1} }
 
+// Restore puts back the list of a conversation resumed, none for a new one.
+// The items keep their ids, and the next id goes past the highest of them,
+// so no id is given twice.
+func (s *Todos) Restore(items []Todo) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.items = slices.Clone(items)
+	s.next = 1
+	for _, todo := range s.items {
+		s.next = max(s.next, todo.ID+1)
+	}
+}
+
 // Set replaces the whole list, an empty one clearing it; every item takes
 // a new id, so the ids of the list before go with it. An order left out
 // is the item's place in the list given.
-func (s *Todos) Set(items []todoItem) ([]Todo, error) {
+func (s *Todos) Set(items []TodoItem) ([]Todo, error) {
 	checked, err := checkItems(items, place)
 	if err != nil {
 		return nil, err
@@ -119,7 +135,7 @@ func (s *Todos) Set(items []todoItem) ([]Todo, error) {
 
 // Add appends items to the list, each taking a new id; one without an
 // order joins at the end, past every order the list has.
-func (s *Todos) Add(items []todoItem) ([]Todo, error) {
+func (s *Todos) Add(items []TodoItem) ([]Todo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	end := s.endOrderLocked()
@@ -152,7 +168,7 @@ func (s *Todos) endOrderLocked() float64 {
 // Update changes what the items an id names say: the text and the status
 // given, the order when an item carries one. An id the list does not know
 // is refused, and nothing changes when one is.
-func (s *Todos) Update(items []todoItem) ([]Todo, error) {
+func (s *Todos) Update(items []TodoItem) ([]Todo, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, item := range items {
@@ -168,7 +184,7 @@ func (s *Todos) Update(items []todoItem) ([]Todo, error) {
 
 // checkPatch refuses an update the list will not take: no id, an id it
 // does not know, or a status it does not know.
-func (s *Todos) checkPatch(item todoItem) error {
+func (s *Todos) checkPatch(item TodoItem) error {
 	if item.ID == 0 {
 		return errors.New("update: every item needs an id")
 	}
@@ -186,7 +202,7 @@ func (s *Todos) checkPatch(item todoItem) error {
 
 // writePatch writes a checked update onto the item it names: the text and
 // the status given, the order when it carries one.
-func (s *Todos) writePatch(item todoItem) {
+func (s *Todos) writePatch(item TodoItem) {
 	i := s.indexOf(item.ID)
 	if i < 0 {
 		return
@@ -233,6 +249,9 @@ func (s *Todos) Renumber() []Todo {
 // List is the list in order: all of it but the archived, or only the items
 // of one status when one is named.
 func (s *Todos) List(status string) []Todo {
+	if s == nil {
+		return nil
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	items := s.sortedLocked()
@@ -242,8 +261,22 @@ func (s *Todos) List(status string) []Todo {
 	return slices.DeleteFunc(items, func(todo Todo) bool { return todo.Status != status })
 }
 
+// All is the whole list, the archived included, in order: what a resumed
+// conversation takes back.
+func (s *Todos) All() []Todo {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.sortedLocked()
+}
+
 // Total is how many items the list holds, the archived included.
 func (s *Todos) Total() int {
+	if s == nil {
+		return 0
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.items)
@@ -288,23 +321,6 @@ func (s *Todos) sortedLocked() []Todo {
 func byOrder(items []Todo) []Todo {
 	sort.SliceStable(items, func(i, j int) bool { return items[i].Order < items[j].Order })
 	return items
-}
-
-// ParseTodos reads the list a whole-list todo call sends, which is the
-// list in force; a call acting on single items carries no list, and is
-// refused.
-func ParseTodos(raw json.RawMessage) ([]Todo, error) {
-	var args struct {
-		Action string     `json:"action"`
-		Todos  []todoItem `json:"todos"`
-	}
-	if err := decodeArgs(raw, &args); err != nil {
-		return nil, err
-	}
-	if args.Action != "" && args.Action != "set" {
-		return nil, fmt.Errorf("action %q carries no whole list", args.Action)
-	}
-	return checkItems(args.Todos, place)
 }
 
 // TodoProgress counts the completed tasks and names the one in progress.
@@ -352,12 +368,17 @@ func runTodo(_ context.Context, env Env, raw json.RawMessage) (string, error) {
 	}
 	var args struct {
 		Action string     `json:"action"`
-		Todos  []todoItem `json:"todos"`
+		Todos  []TodoItem `json:"todos"`
 		Status string     `json:"status"`
 		Topic  string     `json:"topic"`
 	}
 	if err := decodeArgs(raw, &args); err != nil {
 		return "", err
+	}
+	// A call that names no action but carries a list means set: the way the
+	// list was written before the actions existed.
+	if args.Action == "" && len(args.Todos) > 0 {
+		args.Action = "set"
 	}
 	switch args.Action {
 	case "help":
@@ -459,11 +480,14 @@ func renderTodos(items []Todo, hidden int) string {
 func todoSummary(raw json.RawMessage) string {
 	var args struct {
 		Action string     `json:"action"`
-		Todos  []todoItem `json:"todos"`
+		Todos  []TodoItem `json:"todos"`
 		Status string     `json:"status"`
 	}
 	if err := decodeArgs(raw, &args); err != nil {
 		return err.Error()
+	}
+	if args.Action == "" && len(args.Todos) > 0 {
+		args.Action = "set"
 	}
 	switch args.Action {
 	case "set":
@@ -506,7 +530,7 @@ func todoSummary(raw json.RawMessage) string {
 }
 
 // todoIDs names the ids of the items of a call, for its line in the view.
-func todoIDs(items []todoItem) string {
+func todoIDs(items []TodoItem) string {
 	ids := make([]string, 0, len(items))
 	for _, item := range items {
 		ids = append(ids, "#"+strconv.Itoa(item.ID))
