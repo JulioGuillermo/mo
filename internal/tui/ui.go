@@ -510,6 +510,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.configBuilt(msg)
 	case modelPickedMsg:
 		return m.modelPicked(msg)
+	case providerPickedMsg:
+		return m.providerPicked(msg)
 	case peerMsg:
 		return m.peerArrived(peers.Message(msg))
 	case peerJudgedMsg:
@@ -1166,6 +1168,8 @@ func (m model) runCommand(command string) (tea.Model, tea.Cmd) {
 		return m.clean(argument)
 	case "title":
 		return m.retitle(argument)
+	case "provider":
+		return m.switchProvider(argument)
 	case "model":
 		return m.switchModel(argument)
 	case "login":

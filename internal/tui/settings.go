@@ -37,6 +37,10 @@ type settingsKind int
 const (
 	generalSettings settingsKind = iota
 	providerSettings
+	// providerPicker lists the providers to use for this session, /provider;
+	// providerPickerGlobal saves the one picked, /provider global.
+	providerPicker
+	providerPickerGlobal
 	mcpSettings
 )
 
@@ -161,6 +165,8 @@ func (m model) openSettings(msg settingsLoadedMsg) (tea.Model, tea.Cmd) {
 	switch msg.kind {
 	case providerSettings:
 		return m.pickProvider(msg, nil)
+	case providerPicker, providerPickerGlobal:
+		return m.pickSessionProvider(msg, msg.kind == providerPickerGlobal)
 	case mcpSettings:
 		return m.pickMCPServer(msg, nil)
 	}

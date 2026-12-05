@@ -68,7 +68,8 @@ func pick(t *testing.T, m model, text string) model {
 	if m.settings == nil {
 		t.Fatal("no menu open")
 	}
-	for range 12 {
+	// The provider lists run long: every preset mo knows is one.
+	for range 40 {
 		if strings.Contains(menuView(m), "> "+text) {
 			updated, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 			return deliver(updated.(model), cmd, 5)

@@ -16,7 +16,7 @@ and applied at once, keeping the conversation:
 
 - `/settings`: provider, model, output tokens, tools, context (with what every request costs in
   tokens), prompts, tool descriptions, loop guard, web search, memory and images.
-- `/providers`: add a provider, or edit or delete one: type, URL, model and where its key comes from.
+- `/providers`: add a provider, or edit or delete one: type, URL, model and where its key comes from; `/provider` picks the one to use.
 - `/mcp`: shows which servers answered, then adds, edits or deletes one; they reconnect on save.
 
 Paths in a prompt, pasted or dropped from a file manager, are attached: images, audio (wav, mp3,
@@ -71,6 +71,10 @@ With no model set on an openai-type provider, it uses the first model the server
 `/model` picks a model of the provider in use for this session only: the settings files stay as
 they are, and saving other settings keeps it. `/model global` saves the pick, to the project's file
 when it sets the model, else to the user's.
+
+`/provider` picks the provider to use for this session only, with the model set for it, as at
+startup; one with no model set goes on to the models it lists. `/provider global` saves the pick in
+the user's file, for the next sessions too.
 
 `/effort` sets how hard the model thinks, saved where `/model global` saves a model; `/effort` alone opens
 a menu, and tab after `/effort ` offers `default` (the model's own) and the levels
@@ -1020,7 +1024,7 @@ examples; [docs/examples/plugins/git.lua](docs/examples/plugins/git.lua) is a co
 | click on the input | puts the cursor there |
 | right click | a small menu by the pointer, over the screen (↑↓ or j k, enter or a click, esc or a click outside closes it): the mode: all modes to pick · a task: change its state or delete it · a job in the panel, or a bash call still running: watch its output live, its last lines, send it to the background, kill it · an image drawn, its caption, or a path of a file written anywhere: copy the file as a file manager does (to paste it in one, a browser or a chat), copy the image as PNG, copy its path, open it in mo or with the system's app (copying goes through the terminal when it speaks kitty's clipboard protocol, else wl-copy or xclip, macOS's own, or on Windows Windows PowerShell) · a link, its words or an address written anywhere: open it in the browser, copy the link, copy its words |
 | wheel over the side panel | scroll its tasks and jobs |
-| `/new` `/resume` `/rewind` `/fork` `/delete` `/clean <age>` `/title` `/model` `/login` `/logout` `/usage [provider\|all]` `/voice` `/compact [instruction]` `/cache clear` `/settings` `/reload` `/providers` `/mcp` `/plugins` `/agents` `/view [file]` `/git <action> [repo]` `/peers` `/help` `/quit` | commands; type `/` for suggestions, tab or enter to take one |
+| `/new` `/resume` `/rewind` `/fork` `/delete` `/clean <age>` `/title` `/model` `/provider` `/login` `/logout` `/usage [provider\|all]` `/voice` `/compact [instruction]` `/cache clear` `/settings` `/reload` `/providers` `/mcp` `/plugins` `/agents` `/view [file]` `/git <action> [repo]` `/peers` `/help` `/quit` | commands; type `/` for suggestions, tab or enter to take one |
 | `/<name> text` | a plugin command |
 
 ## License
