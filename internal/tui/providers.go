@@ -436,6 +436,22 @@ func (m model) pickProvider(msg settingsLoadedMsg, menu *settingsMenu) (tea.Mode
 	return m.showSettings(screen)
 }
 
+// withFoundProvider is the providers with the settings of one found and not
+// preset or set up yet, so picking it needs no more steps.
+func withFoundProvider(findings []detect.Finding, providers map[string]config.ProviderConfig, name string) map[string]config.ProviderConfig {
+	found := findingFor(findings, name)
+	if found == nil || found.Settings == nil {
+		return providers
+	}
+	if _, preset := config.Defaults().Providers[name]; preset {
+		return providers
+	}
+	if _, saved := providers[name]; saved {
+		return providers
+	}
+	return withEntry(providers, name, *found.Settings)
+}
+
 // chooseActiveProvider picks the provider mo uses, with no field to edit: a
 // provider found in another tool and not in the config yet comes along.
 // detectedOnly lists just what was found: keys in the environment, local
@@ -455,13 +471,7 @@ func (m model) chooseActiveProvider(msg settingsLoadedMsg, cfg config.Config, me
 	apply := func(layer config.Config) (config.Config, error) {
 		layer.Provider = chosen
 		layer.Model = ""
-		if found := findingFor(msg.findings, chosen); found != nil && found.Settings != nil {
-			if _, known := config.Defaults().Providers[chosen]; !known {
-				if _, saved := layer.Providers[chosen]; !saved {
-					layer.Providers = withEntry(layer.Providers, chosen, *found.Settings)
-				}
-			}
-		}
+		layer.Providers = withFoundProvider(msg.findings, layer.Providers, chosen)
 		return layer, nil
 	}
 	next := func(m model) (tea.Model, tea.Cmd) {

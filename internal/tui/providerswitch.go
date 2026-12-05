@@ -78,18 +78,12 @@ func (m model) pickSessionProvider(msg settingsLoadedMsg, global bool) (tea.Mode
 }
 
 // saveProviderChoice saves the provider picked as the one mo uses, in the
-// user's file: a provider found and not set up yet comes along, and the top
-// level model goes, so the model set for the provider is the one in use.
+// user's file: the top level model goes, so the model set for the provider
+// is the one in use.
 func (m model) saveProviderChoice(msg settingsLoadedMsg, chosen string) (tea.Model, tea.Cmd) {
 	apply := func(layer config.Config) (config.Config, error) {
 		layer.Provider, layer.Model = chosen, ""
-		if found := findingFor(msg.findings, chosen); found != nil && found.Settings != nil {
-			if _, known := config.Defaults().Providers[chosen]; !known {
-				if _, saved := layer.Providers[chosen]; !saved {
-					layer.Providers = withEntry(layer.Providers, chosen, *found.Settings)
-				}
-			}
-		}
+		layer.Providers = withFoundProvider(msg.findings, layer.Providers, chosen)
 		return layer, nil
 	}
 	return m.saveOrWait(&settingsScreen{layer: msg.layer, apply: apply})
