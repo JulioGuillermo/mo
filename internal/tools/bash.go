@@ -16,7 +16,7 @@ import (
 
 const (
 	bashDefaultTimeout = 120 * time.Second
-	bashMaxTimeout     = 600 * time.Second
+	// bashMaxTimeout = 600 * time.Second
 	bashKeptOutput     = 1 << 20
 	bashWaitForOutput  = 2 * time.Second
 	bashUncaptured     = "(output of background processes not captured)"
@@ -164,7 +164,7 @@ func runBash(ctx context.Context, env Env, raw json.RawMessage) (string, error) 
 	}
 	timeout := bashDefaultTimeout
 	if args.Timeout > 0 {
-		timeout = min(time.Duration(args.Timeout)*time.Second, bashMaxTimeout)
+		timeout = time.Duration(args.Timeout) * time.Second
 	}
 	if env.Jobs.ready() {
 		return runAsJob(ctx, env, args.Command, timeout, view, given)
