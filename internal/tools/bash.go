@@ -17,11 +17,11 @@ import (
 const (
 	bashDefaultTimeout = 120 * time.Second
 	// bashMaxTimeout = 600 * time.Second
-	bashKeptOutput     = 1 << 20
-	bashWaitForOutput  = 2 * time.Second
-	bashUncaptured     = "(output of background processes not captured)"
-	bashDefaultWait    = 30 * time.Second
-	bashWaitPoll       = 100 * time.Millisecond
+	bashKeptOutput    = 1 << 20
+	bashWaitForOutput = 2 * time.Second
+	bashUncaptured    = "(output of background processes not captured)"
+	bashDefaultWait   = 30 * time.Second
+	bashWaitPoll      = 100 * time.Millisecond
 )
 
 var bashHelp = []helpTopic{
@@ -158,7 +158,7 @@ func runBash(ctx context.Context, env Env, raw json.RawMessage) (string, error) 
 		}
 		wait := bashDefaultWait
 		if args.Wait > 0 {
-			wait = min(time.Duration(args.Wait)*time.Second, bashMaxTimeout)
+			wait = time.Duration(args.Wait) * time.Second
 		}
 		return waitForStart(ctx, env.Jobs, status.ID, until, wait)
 	}
