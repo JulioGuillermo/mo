@@ -159,22 +159,46 @@ func memoryList(env Env) string {
 	return strings.Join(entries, "\n")
 }
 
-func memoryEntries(env Env) []string {
+// memoFile is one memo on disk.
+type memoFile struct {
+	scope string
+	name  string
+	path  string
+	info  os.FileInfo
+}
+
+// memoFiles are the memo files of both scopes, the project's and the
+// global ones.
+func memoFiles(env Env) []memoFile {
 	if env.MemoryDir == "" {
 		return nil
 	}
-	var lines []string
+	var files []memoFile
 	for _, scope := range []string{memoryScopeProject, memoryScopeGlobal} {
-		dir, _ := memoryScopeDir(env, scope)
+		dir, err := memoryScopeDir(env, scope)
+		if err != nil {
+			continue
+		}
 		entries, _ := os.ReadDir(dir)
 		for _, entry := range entries {
 			name, isMemory := strings.CutSuffix(entry.Name(), ".md")
 			if !isMemory || !entry.Type().IsRegular() {
 				continue
 			}
-			summary := memorySummary(filepath.Join(dir, entry.Name()))
-			lines = append(lines, fmt.Sprintf("%s/%s: %s", scope, name, summary))
+			info, err := entry.Info()
+			if err != nil {
+				continue
+			}
+			files = append(files, memoFile{scope: scope, name: name, path: filepath.Join(dir, entry.Name()), info: info})
 		}
+	}
+	return files
+}
+
+func memoryEntries(env Env) []string {
+	var lines []string
+	for _, file := range memoFiles(env) {
+		lines = append(lines, fmt.Sprintf("%s/%s: %s", file.scope, file.name, memorySummary(file.path)))
 	}
 	return lines
 }
