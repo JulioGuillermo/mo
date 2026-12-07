@@ -12,6 +12,10 @@ package tools
 // | ME-08 | Edge     | /x/a-b and /x/a/b get different project folders                   | P1       |
 // | ME-09 | Happy    | list shows every memory, however many there are                   | P2       |
 // | ME-10 | Edge     | a project folder with [ ] in its name still lists its memories    | P2       |
+// | ME-11 | Happy    | write saves an optional summary and priority as frontmatter       | P1       |
+// | ME-12 | Happy    | a rewrite replaces summary and priority, keeps created            | P1       |
+// | ME-13 | Edge     | a summary over one line is refused                                | P2       |
+// | ME-14 | Edge     | frontmatter parsing: no block, unclosed block, unknown keys       | P2       |
 
 import (
 	"context"
@@ -115,6 +119,72 @@ func TestMemory(t *testing.T) {
 
 		if !os.IsNotExist(err) {
 			t.Errorf("err = %v", err)
+		}
+	})
+
+	t.Run("ME-11 write saves an optional summary and priority as frontmatter", func(t *testing.T) {
+		env := memoryEnv(t)
+		memory(t, env, map[string]any{"action": "write", "name": "auth", "content": "# Auth\nlong body", "summary": "how tokens are adopted", "priority": 3})
+
+		content, _ := memory(t, env, map[string]any{"action": "read", "name": "auth"})
+		front, body := parseMemoFront(content)
+		if front.Summary != "how tokens are adopted" || front.Priority != 3 || front.Created == "" {
+			t.Errorf("front = %+v", front)
+		}
+		if strings.TrimSpace(body) != "# Auth\nlong body" {
+			t.Errorf("body = %q", body)
+		}
+		if list, _ := memory(t, env, map[string]any{"action": "list"}); list != "project/auth: how tokens are adopted" {
+			t.Errorf("list = %q", list)
+		}
+	})
+
+	t.Run("ME-12 a rewrite replaces summary and priority, keeps created", func(t *testing.T) {
+		env := memoryEnv(t)
+		memory(t, env, map[string]any{"action": "write", "name": "x", "content": "one", "summary": "first", "priority": 2})
+		old, _ := memory(t, env, map[string]any{"action": "read", "name": "x"})
+		oldFront, _ := parseMemoFront(old)
+		created := oldFront.Created
+
+		memory(t, env, map[string]any{"action": "write", "name": "x", "content": "two", "summary": "second"})
+		again, _ := memory(t, env, map[string]any{"action": "read", "name": "x"})
+		front, body := parseMemoFront(again)
+		if front.Summary != "second" || front.Priority != 0 || front.Created != created || created == "" {
+			t.Errorf("front = %+v, created was %q", front, created)
+		}
+		if strings.TrimSpace(body) != "two" {
+			t.Errorf("body = %q", body)
+		}
+
+		memory(t, env, map[string]any{"action": "write", "name": "x", "content": "three"})
+		if plain, _ := memory(t, env, map[string]any{"action": "read", "name": "x"}); plain != "three" {
+			t.Errorf("a write with no summary drops the frontmatter: %q", plain)
+		}
+	})
+
+	t.Run("ME-13 a summary over one line is refused", func(t *testing.T) {
+		env := memoryEnv(t)
+		if _, err := memory(t, env, map[string]any{"action": "write", "name": "x", "content": "y", "summary": "first\nsecond"}); err == nil {
+			t.Error("a multiline summary was accepted")
+		}
+	})
+}
+
+func TestMemoFront(t *testing.T) {
+	t.Run("ME-14 frontmatter parsing: no block, unclosed block, unknown keys", func(t *testing.T) {
+		front, body := parseMemoFront("plain memo\nbody")
+		if front != (memoFront{}) || body != "plain memo\nbody" {
+			t.Errorf("no block: %+v %q", front, body)
+		}
+
+		front, body = parseMemoFront("---\nsummary: s\n")
+		if front != (memoFront{}) || body != "---\nsummary: s\n" {
+			t.Errorf("unclosed block: %+v %q", front, body)
+		}
+
+		front, body = parseMemoFront("---\nsummary: s\nother: x\npriority: bad\ncreated: 2026-01-02\n---\nbody")
+		if front.Summary != "s" || front.Priority != 0 || front.Created != "2026-01-02" || body != "body" {
+			t.Errorf("front = %+v body = %q", front, body)
 		}
 	})
 }

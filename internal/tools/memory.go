@@ -9,7 +9,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -23,7 +25,7 @@ var memoryNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 var memoryHelp = []helpTopic{
 	{"list", "the notes of this project and the global ones, each with its summary, the first line."},
 	{"read", "name: a note, or an id search gave: m:name a note, c:id a past conversation's turns, c:id#3 one turn whole."},
-	{"write", "name (lowercase letters, digits, - and _), content: save a note; scope: project (default) or global, for every project."},
+	{"write", "name (lowercase letters, digits, - and _), content: save a note; scope: project (default) or global, for every project. summary: optional one line for the injected index, reserved for what matters in every session — without it the memo stays out of the index. priority: optional rank for the index order, higher first."},
 	{"delete", "name, scope: delete a note."},
 	{"search", "query: words to find in the notes and past conversations; scope: project (default) or all, every project's. kind: notes or conversations only. count: results (6, at most 20)."},
 }
@@ -35,6 +37,7 @@ func memoryTool() Tool {
 		Schema: json.RawMessage(`{"type":"object","properties":{
 "action":{"type":"string","enum":["list","read","write","delete","search","help"]},
 "name":{"type":"string"},"content":{"type":"string"},"query":{"type":"string"},
+"summary":{"type":"string"},"priority":{"type":"integer"},
 "scope":{"type":"string","enum":["project","global","all"]},"kind":{"type":"string","enum":["notes","conversations"]},
 "count":{"type":"integer"},"topic":{"type":"string"}},"required":["action"]}`),
 		Run:  runMemory,
@@ -47,8 +50,8 @@ func memoryTool() Tool {
 
 func runMemory(_ context.Context, env Env, raw json.RawMessage) (string, error) {
 	var args struct {
-		Action, Name, Content, Query, Scope, Kind, Topic string
-		Count                                            int
+		Action, Name, Content, Query, Scope, Kind, Topic, Summary string
+		Count, Priority                                           int
 	}
 	if err := decodeArgs(raw, &args); err != nil {
 		return "", err
@@ -98,10 +101,15 @@ func runMemory(_ context.Context, env Env, raw json.RawMessage) (string, error) 
 		if strings.TrimSpace(args.Content) == "" {
 			return "", errors.New("content is empty")
 		}
+		if strings.Contains(args.Summary, "\n") {
+			return "", errors.New("summary must be one line")
+		}
+		front := memoFront{Summary: strings.TrimSpace(args.Summary), Priority: args.Priority}
+		data := memoData(path, front, args.Content)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return "", err
 		}
-		if err := os.WriteFile(path, []byte(args.Content), 0o600); err != nil {
+		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 			return "", err
 		}
 		return "saved", nil
@@ -176,7 +184,78 @@ func memorySummary(path string) string {
 	if err != nil {
 		return ""
 	}
-	return cutAtRune(firstLineOf(string(data)), 120)
+	front, body := parseMemoFront(string(data))
+	if front.Summary != "" {
+		return cutAtRune(front.Summary, 120)
+	}
+	return cutAtRune(firstLineOf(body), 120)
+}
+
+// memoFront is the optional --- block a memo can carry: the one line the
+// index shows, its rank, and the day the memo was first written.
+type memoFront struct {
+	Summary  string
+	Priority int
+	Created  string
+}
+
+// parseMemoFront reads the frontmatter block at the top of a memo, keeps
+// the summary, priority and created keys and ignores any other. A file
+// whose block is never closed is all body.
+func parseMemoFront(text string) (memoFront, string) {
+	lines := strings.Split(text, "\n")
+	if len(lines) < 2 || lines[0] != "---" {
+		return memoFront{}, text
+	}
+	for i := 1; i < len(lines); i++ {
+		if lines[i] != "---" {
+			continue
+		}
+		var front memoFront
+		for _, line := range lines[1:i] {
+			key, value, ok := strings.Cut(line, ":")
+			if !ok {
+				continue
+			}
+			value = strings.TrimSpace(value)
+			switch strings.TrimSpace(key) {
+			case "summary":
+				front.Summary = value
+			case "priority":
+				front.Priority, _ = strconv.Atoi(value)
+			case "created":
+				front.Created = value
+			}
+		}
+		return front, strings.Join(lines[i+1:], "\n")
+	}
+	return memoFront{}, text
+}
+
+// memoData renders a memo file: the frontmatter block, with the created
+// day kept from what is already on disk, then the content. A memo with
+// no summary and no priority stays a plain file.
+func memoData(path string, front memoFront, content string) string {
+	if front.Summary == "" && front.Priority == 0 {
+		return content
+	}
+	if old, err := os.ReadFile(path); err == nil {
+		kept, _ := parseMemoFront(string(old))
+		front.Created = kept.Created
+	}
+	if front.Created == "" {
+		front.Created = time.Now().Format("2006-01-02")
+	}
+	var b strings.Builder
+	b.WriteString("---\n")
+	if front.Summary != "" {
+		fmt.Fprintf(&b, "summary: %s\n", front.Summary)
+	}
+	if front.Priority != 0 {
+		fmt.Fprintf(&b, "priority: %d\n", front.Priority)
+	}
+	fmt.Fprintf(&b, "created: %s\n---\n\n%s", front.Created, content)
+	return b.String()
 }
 
 func firstLineOf(text string) string {
