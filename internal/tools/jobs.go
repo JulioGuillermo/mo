@@ -854,6 +854,25 @@ func (s JobStatus) Describe() string {
 	return fmt.Sprintf("job %d failed with exit %d after %s: %s", s.ID, s.ExitCode, s.Ended.Sub(s.Started).Round(time.Second), s.Command)
 }
 
+// Phrase says how a job stands without its number and its command, for a
+// view that shows both apart.
+func (s JobStatus) Phrase() string {
+	switch s.State {
+	case JobRunning:
+		return "running for " + time.Since(s.Started).Round(time.Second).String()
+	case JobDone:
+		return "done after " + s.Ended.Sub(s.Started).Round(time.Second).String()
+	case JobKilled:
+		if s.Reason != "" {
+			return s.Reason
+		}
+		return "killed"
+	case JobLost:
+		return "stopped when mo exited"
+	}
+	return fmt.Sprintf("failed with exit %d after %s", s.ExitCode, s.Ended.Sub(s.Started).Round(time.Second))
+}
+
 // EndedNote tells the model that a job ended, with its last lines.
 func (j *Jobs) EndedNote(status JobStatus) string {
 	_, output, err := j.Output(status.ID, jobEndedTail)

@@ -286,16 +286,25 @@ func (m model) reloadViewer() error {
 	}
 	v.findMatches()
 	if v.follow {
-		v.top = max(len(v.lines)-m.viewerRows(), 0)
+		v.top = max(len(v.lines)+m.viewerBlock()-m.viewerRows(), 0)
 	}
-	v.top = min(v.top, max(len(v.lines)-1, 0))
+	v.top = min(v.top, max(len(v.lines)+m.viewerBlock()-1, 0))
 	return nil
 }
 
-// viewerRows is how many lines of output fit between the header and the
-// help.
+// viewerRows is how many lines fit between the header and the help; a
+// job's command block scrolls among them.
 func (m model) viewerRows() int {
 	return max(m.height-2-m.inputRows(), 1)
+}
+
+// viewerBlock is how many lines a job viewer scrolls above its output: a
+// blank, the command, a blank. Every other view scrolls none.
+func (m model) viewerBlock() int {
+	if m.viewer.showsJob() {
+		return 3
+	}
+	return 0
 }
 
 func (v *outputViewer) findMatches() {
@@ -326,7 +335,7 @@ func (v *outputViewer) queryRegexp() *regexp.Regexp {
 // scrollViewer moves the view by lines; reaching the end follows it again.
 func (m model) scrollViewer(by int) {
 	v := m.viewer
-	bottom := max(len(v.lines)-m.viewerRows(), 0)
+	bottom := max(len(v.lines)+m.viewerBlock()-m.viewerRows(), 0)
 	v.top = min(max(v.top+by, 0), bottom)
 	v.follow = v.top == bottom
 }
@@ -362,7 +371,7 @@ func (m model) showMatch() {
 		v.notice = "no match for " + v.query
 		return
 	}
-	line := v.matches[v.current]
+	line := v.matches[v.current] + m.viewerBlock()
 	v.notice = fmt.Sprintf("match %d of %d", v.current+1, len(v.matches))
 	if line < v.top || line >= v.top+m.viewerRows() {
 		v.top = max(line-m.viewerRows()/2, 0)
@@ -394,7 +403,7 @@ func (m model) updateViewer(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Batch(redraw, uploads)
 		}
 		if v.follow {
-			v.top = max(len(v.lines)-m.viewerRows(), 0)
+			v.top = max(len(v.lines)+m.viewerBlock()-m.viewerRows(), 0)
 		}
 		return m, redraw
 	case tea.MouseWheelMsg:
@@ -444,8 +453,10 @@ func (m model) updateViewer(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if msg.Button == tea.MouseLeft && msg.Y >= 1 && msg.Y <= m.viewerRows() {
-			line := min(v.top+msg.Y-1, max(len(v.lines)-1, 0))
-			v.picking, v.pickFrom, v.pickTo = true, line, line
+			line := min(v.top+msg.Y-1-m.viewerBlock(), max(len(v.lines)-1, 0))
+			if line >= 0 {
+				v.picking, v.pickFrom, v.pickTo = true, line, line
+			}
 		}
 		return m, nil
 	case tea.MouseMotionMsg:
@@ -457,7 +468,7 @@ func (m model) updateViewer(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if v.picking {
-			v.pickTo = min(max(v.top+msg.Y-1, 0), max(len(v.lines)-1, 0))
+			v.pickTo = min(max(v.top+msg.Y-1-m.viewerBlock(), 0), max(len(v.lines)-1, 0))
 			switch {
 			case msg.Y < 1:
 				m.scrollViewer(-1)
@@ -718,7 +729,7 @@ func (m model) viewerView() string {
 func (m model) viewerBody(width int) string {
 	v := m.viewer
 	rows := m.viewerRows()
-	header := toolName().Render(fmt.Sprintf("Job %d", v.id)) + " " + dimStyle.Render(oneLine(v.status.Describe(), width-8))
+	header := toolName().Render(fmt.Sprintf("Job %d", v.id)) + " " + dimStyle.Render(oneLine(v.status.Phrase(), width-8))
 	help := viewerHelp
 	if v.placeholder {
 		header = toolName().Render("Files") + " " + dimStyle.Render("choose one in the tree · only you see it")
@@ -774,7 +785,25 @@ func (m model) viewerBody(width int) string {
 	from, to := min(v.pickFrom, v.pickTo), max(v.pickFrom, v.pickTo)
 	room := max(width-gutter, 1)
 	dark := m.printer == nil || m.printer.isDark()
-	for i := v.top; i < v.top+rows; i++ {
+	// The job's command scrolls above its output, kept out of v.lines so
+	// search, picking and the position count the output alone.
+	command := ""
+	if v.showsJob() {
+		if lines := highlightLines("  "+oneLine(v.status.Command, width-2), tools.CurrentShell().Language, width, lipgloss.NoColor{}, dark); len(lines) > 0 {
+			command = lines[0]
+		}
+	}
+	block := m.viewerBlock()
+	for at := v.top; at < v.top+rows; at++ {
+		i := at - block
+		if i < 0 {
+			if at == 1 {
+				out = append(out, ansi.Cut(command, v.left, v.left+room))
+			} else {
+				out = append(out, "")
+			}
+			continue
+		}
 		if i >= len(v.lines) {
 			if i == 0 && v.placeholder {
 				out = append(out, dimStyle.Render("choose a file in the tree"))
@@ -849,7 +878,9 @@ func (m model) viewerBody(width int) string {
 	case v.notice != "":
 		footer = keyStyle().Render(v.notice) + dimStyle.Render(" · "+help)
 	}
-	position := fmt.Sprintf(" %d-%d/%d", min(v.top+1, len(v.lines)), min(v.top+rows, len(v.lines)), len(v.lines))
+	first := max(v.top-block, 0)
+	last := max(min(v.top+rows, block+len(v.lines))-block, 0)
+	position := fmt.Sprintf(" %d-%d/%d", min(first+1, len(v.lines)), last, len(v.lines))
 	if v.follow && v.status.State == tools.JobRunning {
 		position += " following"
 	}

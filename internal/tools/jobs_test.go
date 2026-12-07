@@ -17,6 +17,7 @@ package tools
 // | JB-17 | Happy    | A server in the background returns once a line matches until, going on | P0 |
 // | JB-18 | Edge     | One that dies before returns at once with its exit, not told again later | P0 |
 // | JB-19 | Happy    | A command past its timeout is told as timed out, not as killed           | P0 |
+// | JB-20 | Happy    | Phrase says how a job stands, without its number and its command        | P0 |
 // | JB-12 | Happy    | Reading output and help never ask; running and killing do          | P0       |
 // | JB-08 | Edge     | A log keeps its first and last bytes and says how much it dropped    | P0       |
 // | JB-09 | Edge     | Each conversation numbers and sees its own jobs, also after a restart | P0      |
@@ -390,6 +391,27 @@ func TestJobs(t *testing.T) {
 		}
 		if describe := status.Describe(); !strings.Contains(describe, "timed out after 1s") {
 			t.Errorf("describe = %q", describe)
+		}
+	})
+
+	t.Run("JB-20 Phrase says how a job stands, without its number and its command", func(t *testing.T) {
+		jobs := NewJobs(t.TempDir())
+		jobs.SetConversation("c1")
+		t.Cleanup(jobs.Close)
+		env := Env{WorkDir: t.TempDir(), Jobs: jobs}
+
+		done, _, _ := jobs.Run(context.Background(), env, "echo done", time.Minute)
+		failed, _, _ := jobs.Run(context.Background(), env, "echo oops; exit 3", time.Minute)
+		timedOut, _, _ := jobs.Run(context.Background(), env, "sleep 5", time.Second)
+
+		if phrase := done.Phrase(); !strings.Contains(phrase, "done after") || strings.Contains(phrase, "echo done") {
+			t.Errorf("done phrase = %q", phrase)
+		}
+		if phrase := failed.Phrase(); !strings.Contains(phrase, "failed with exit 3") || strings.Contains(phrase, "oops") {
+			t.Errorf("failed phrase = %q", phrase)
+		}
+		if phrase := timedOut.Phrase(); phrase != "timed out after 1s" {
+			t.Errorf("timed out phrase = %q", phrase)
 		}
 	})
 }
