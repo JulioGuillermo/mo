@@ -6,6 +6,7 @@ package tools
 // | BL-02 | Happy    | read gives one whole; calls adds its tool calls and results; an unknown number errs | P0 |
 // | BL-03 | Edge     | Without asides there is no btw_log tool; Restore puts back a conversation's    | P1       |
 // | BL-04 | Happy    | The search of saved conversations finds what was asked and answered aside       | P0       |
+// | BL-05 | Happy    | AfterCut shifts the asides a cut leaves and gives -1 to those it took; allGone takes all | P0 |
 
 import (
 	"context"
@@ -91,6 +92,27 @@ func TestBtwLog(t *testing.T) {
 
 		if isError || !strings.Contains(output, "c:work#2") || !strings.Contains(output, "/btw why is the cache stale?") {
 			t.Errorf("output:\n%s", output)
+		}
+	})
+
+	t.Run("BL-05 AfterCut shifts the asides a cut leaves and gives -1 to those it took; allGone takes all", func(t *testing.T) {
+		asides := NewAsides()
+		asides.Add(sessions.Aside{Question: "early", After: 3})
+		asides.Add(sessions.Aside{Question: "late", After: 10})
+
+		asides.AfterCut(5, false)
+		if kept := asides.All(); kept[0].After != -1 || kept[1].After != 5 {
+			t.Errorf("after a cut of 5: %+v", kept)
+		}
+
+		asides.AfterCut(2, false)
+		if kept := asides.All(); kept[0].After != -1 || kept[1].After != 3 {
+			t.Errorf("after a second cut of 2: %+v", kept)
+		}
+
+		asides.AfterCut(1, true)
+		if kept := asides.All(); kept[0].After != -1 || kept[1].After != -1 {
+			t.Errorf("after a cut that took all: %+v", kept)
 		}
 	})
 }

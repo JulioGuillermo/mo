@@ -52,6 +52,25 @@ func (a *Asides) Restore(list []sessions.Aside) {
 	a.list = slices.Clone(list)
 }
 
+// AfterCut repositions the asides after the conversation's history was cut
+// down to make room: removed messages went from its start. An aside asked
+// after them keeps its place, shifted by the cut; one asked before them has
+// no place left and its After goes to -1, so the conversation stops drawing
+// it, though btw_log still reads it. allGone says the whole history went,
+// replaced by a summary, and every aside loses its place.
+func (a *Asides) AfterCut(removed int, allGone bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i := range a.list {
+		switch {
+		case allGone || a.list[i].After < removed:
+			a.list[i].After = -1
+		default:
+			a.list[i].After -= removed
+		}
+	}
+}
+
 func (a *Asides) find(id int) (sessions.Aside, bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

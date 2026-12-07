@@ -47,7 +47,9 @@ type Todo struct {
 // Aside is a side question asked with /btw, or a side task with /btw!: what
 // was asked, its answer, how it ended when not well, what it changed, and
 // its own exchange from the question on. After is how many messages of the
-// conversation came before it.
+// conversation came before it, or a negative number when a cut of the
+// history (a compaction or a drop) took those messages away: such an aside
+// is not drawn, though btw_log still reads it.
 type Aside struct {
 	ID       int           `json:"id"`
 	Bang     bool          `json:"bang,omitempty"`
