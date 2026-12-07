@@ -21,6 +21,7 @@ package tui
 // | SD-17 | Happy    | Changed loop settings are saved, untouched ones and defaults are not | P1       |
 // | SD-18 | Error    | A loop repeat count below 2 is refused with the field name           | P2       |
 // | SD-19 | Happy    | Sending the task list back is saved only when it is not the default  | P1       |
+// | SD-20 | Happy    | The memo index settings are saved only when they differ from the default, a bad cap is refused | P1 |
 
 import (
 	"strings"
@@ -291,6 +292,39 @@ func TestTodoInjectSetting(t *testing.T) {
 
 		if untouched.Context.Todo != "" || compacting.Context.Todo != "" || eachTurn.Context.Todo != config.TodoInjectTurn {
 			t.Errorf("untouched = %q compacting = %q each turn = %q", untouched.Context.Todo, compacting.Context.Todo, eachTurn.Context.Todo)
+		}
+	})
+}
+
+func TestMemoryIndexSetting(t *testing.T) {
+	t.Run("SD-20 the memo index settings are saved only when they differ from the default, a bad cap is refused", func(t *testing.T) {
+		untouched, _ := defaultDraft().applyTo(config.Config{Provider: "llama-server"}, nil)
+		if untouched.Memory.Index != nil || untouched.Memory.IndexOnCompact != nil || untouched.Memory.IndexMaxItems != nil || untouched.Memory.IndexMaxChars != nil || untouched.Memory.IndexSort != "" {
+			t.Errorf("untouched layer = %+v", untouched.Memory)
+		}
+
+		draft := defaultDraft()
+		draft.memoryIndex = false
+		draft.memoryIndexItems = "5"
+		draft.memoryIndexSort = "name"
+		changed, err := draft.applyTo(config.Config{Provider: "llama-server"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if changed.Memory.Index == nil || *changed.Memory.Index || changed.Memory.IndexOnCompact != nil {
+			t.Errorf("index = %+v", changed.Memory)
+		}
+		if changed.Memory.IndexMaxItems == nil || *changed.Memory.IndexMaxItems != 5 || changed.Memory.IndexMaxChars != nil {
+			t.Errorf("caps = %+v", changed.Memory)
+		}
+		if changed.Memory.IndexSort != "name" {
+			t.Errorf("sort = %q", changed.Memory.IndexSort)
+		}
+
+		bad := defaultDraft()
+		bad.memoryIndexChars = "many"
+		if _, err := bad.applyTo(config.Config{Provider: "llama-server"}, nil); err == nil {
+			t.Error("a bad summary length was accepted")
 		}
 	})
 }

@@ -89,6 +89,12 @@ type settingsDraft struct {
 	keys             string
 	memoryDir        string
 
+	memoryIndex        bool
+	memoryIndexCompact bool
+	memoryIndexItems   string
+	memoryIndexChars   string
+	memoryIndexSort    string
+
 	instructionsOn    bool
 	instructionsFiles string
 
@@ -167,6 +173,7 @@ func newSettingsDraft(layer config.Config) *settingsDraft {
 // draftFrom is the draft of the settings cfg holds, with the provider and
 // model it names.
 func draftFrom(cfg config.Config, provider, model string) *settingsDraft {
+	indexOpts := cfg.Memory.IndexOpts()
 	draft := &settingsDraft{
 		provider:      provider,
 		model:         model,
@@ -191,6 +198,12 @@ func draftFrom(cfg config.Config, provider, model string) *settingsDraft {
 		systemPrompt:  cfg.SystemPrompt,
 		descriptions:  map[string]*string{},
 		memoryDir:     cfg.Memory.Dir,
+
+		memoryIndex:        cfg.Memory.Index == nil || *cfg.Memory.Index,
+		memoryIndexCompact: cfg.Memory.IndexOnCompact == nil || *cfg.Memory.IndexOnCompact,
+		memoryIndexItems:   strconv.Itoa(indexOpts.MaxItems),
+		memoryIndexChars:   strconv.Itoa(indexOpts.MaxChars),
+		memoryIndexSort:    cfg.Memory.IndexSort,
 
 		compactPrompt:    cfg.Context.CompactPrompt,
 		maxTokens:        strconv.Itoa(cfg.MaxTokens),
@@ -323,6 +336,14 @@ func (d *settingsDraft) applyTo(layer config.Config, findings []detect.Finding) 
 	if err != nil {
 		return layer, fmt.Errorf("compact at: %w", err)
 	}
+	indexItems, err := parseIndexCap(d.memoryIndexItems)
+	if err != nil {
+		return layer, fmt.Errorf("index items: %w", err)
+	}
+	indexChars, err := parseIndexCap(d.memoryIndexChars)
+	if err != nil {
+		return layer, fmt.Errorf("index chars: %w", err)
+	}
 	maxTokens, err := parseCount(d.maxTokens)
 	if err != nil {
 		return layer, fmt.Errorf("max output tokens: %w", err)
@@ -395,6 +416,15 @@ func (d *settingsDraft) applyTo(layer config.Config, findings []detect.Finding) 
 	}
 	layer.SystemPrompt = unlessDefault(strings.TrimSpace(d.systemPrompt), agent.DefaultSystemPrompt)
 	layer.Memory.Dir = unlessDefault(strings.TrimSpace(d.memoryDir), defaults.Memory.Dir)
+	layer.Memory.Index = unlessDefaultFlag(d.memoryIndex, *defaults.Memory.Index)
+	layer.Memory.IndexOnCompact = unlessDefaultFlag(d.memoryIndexCompact, *defaults.Memory.IndexOnCompact)
+	if indexItems != config.DefaultMemoryIndexItems {
+		layer.Memory.IndexMaxItems = &indexItems
+	}
+	if indexChars != config.DefaultMemoryIndexChars {
+		layer.Memory.IndexMaxChars = &indexChars
+	}
+	layer.Memory.IndexSort = unlessDefault(d.memoryIndexSort, defaults.Memory.IndexSort)
 	layer.Loop = loop
 	layer.MaxTokens = maxTokens
 	layer.Effort = d.effort
@@ -789,6 +819,15 @@ func parseCount(text string) (int, error) {
 	value, err := strconv.Atoi(strings.TrimSpace(text))
 	if err != nil || value < 0 {
 		return 0, fmt.Errorf("use a whole number, 0 for the default")
+	}
+	return value, nil
+}
+
+// parseIndexCap parses one of the memo index caps; 0 or less is no limit.
+func parseIndexCap(text string) (int, error) {
+	value, err := strconv.Atoi(strings.TrimSpace(text))
+	if err != nil {
+		return 0, fmt.Errorf("use a whole number, 0 or less for no limit")
 	}
 	return value, nil
 }

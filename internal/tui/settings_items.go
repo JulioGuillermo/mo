@@ -838,9 +838,54 @@ func voiceItems(model, *settingsMenu) []settingItem {
 }
 
 func memoryItems(model, *settingsMenu) []settingItem {
+	flag := func(title, description string, value func(d *settingsDraft) *bool) settingItem {
+		return settingItem{title, func(d *settingsDraft) string { return yesNo(*value(d)) }, func(d *settingsDraft) huh.Field {
+			return huh.NewConfirm().Title(title).Description(description).Value(value(d))
+		}}
+	}
 	return []settingItem{
 		{"Memory folder", func(d *settingsDraft) string { return d.memoryDir }, func(d *settingsDraft) huh.Field {
 			return huh.NewInput().Title("Memory folder").Description("where the notes the model keeps across conversations go").Value(&d.memoryDir)
+		}},
+		flag("Inject the memo index", "no: the model starts a session without a list of the memos that have a summary", func(d *settingsDraft) *bool { return &d.memoryIndex }),
+		flag("Inject it again after a compaction", "no: memos written during the session never reach the model", func(d *settingsDraft) *bool { return &d.memoryIndexCompact }),
+		{"Index items", func(d *settingsDraft) string {
+			if n, err := strconv.Atoi(strings.TrimSpace(d.memoryIndexItems)); err == nil && n <= 0 {
+				return "all of them"
+			}
+			return d.memoryIndexItems + " memos"
+		}, func(d *settingsDraft) huh.Field {
+			return huh.NewInput().Title("Index items").
+				Description(fmt.Sprintf("how many memos the index shows; %d by default · 0 or less shows them all", config.DefaultMemoryIndexItems)).
+				Validate(func(text string) error {
+					if _, err := parseIndexCap(text); err != nil {
+						return err
+					}
+					return nil
+				}).Value(&d.memoryIndexItems)
+		}},
+		{"Summary length", func(d *settingsDraft) string {
+			if n, err := strconv.Atoi(strings.TrimSpace(d.memoryIndexChars)); err == nil && n <= 0 {
+				return "the whole summary"
+			}
+			return d.memoryIndexChars + " chars"
+		}, func(d *settingsDraft) huh.Field {
+			return huh.NewInput().Title("Summary length").
+				Description(fmt.Sprintf("the most chars one summary takes in the index; %d by default · 0 or less keeps them whole", config.DefaultMemoryIndexChars)).
+				Validate(func(text string) error {
+					if _, err := parseIndexCap(text); err != nil {
+						return err
+					}
+					return nil
+				}).Value(&d.memoryIndexChars)
+		}},
+		{"Index order", func(d *settingsDraft) string { return d.memoryIndexSort }, func(d *settingsDraft) huh.Field {
+			return huh.NewSelect[string]().Title("Index order").Options(
+				huh.NewOption("priority: the highest ranks first, ties by the most recently updated", "priority"),
+				huh.NewOption("updated: the most recently touched first", "updated"),
+				huh.NewOption("created: the newest first", "created"),
+				huh.NewOption("name: alphabetically", "name"),
+			).Value(&d.memoryIndexSort)
 		}},
 	}
 }
