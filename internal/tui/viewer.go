@@ -3,6 +3,7 @@ package tui
 import (
 	"bytes"
 	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -61,6 +62,9 @@ type outputViewer struct {
 	pickTo       int
 	notice       string
 	refreshAfter int
+	// reloaded is when the output was last read; the sign turns faster than
+	// the output refreshes.
+	reloaded time.Time
 	// file, when set, is the file shown instead of a job's output, and
 	// colored its lines highlighted.
 	file     string
@@ -129,13 +133,15 @@ func (m model) openViewer(id int) (tea.Model, tea.Cmd) {
 	return m, m.tickViewer()
 }
 
+// tickViewer draws the viewer again at the arc's pace, so a running job's
+// sign turns; the output reloads at its own, slower pace.
 func (m model) tickViewer() tea.Cmd {
 	if m.viewer == nil {
 		return nil
 	}
 	m.viewer.refreshAfter++
 	number := m.viewer.refreshAfter
-	return tea.Tick(viewerRefresh, func(time.Time) tea.Msg { return viewerTickMsg(number) })
+	return tea.Tick(paces.Load().running, func(time.Time) tea.Msg { return viewerTickMsg(number) })
 }
 
 // openDrawing shows a diagram whole over the screen, to scroll across what
@@ -270,6 +276,7 @@ func (m model) reloadViewer() error {
 	if !m.viewer.showsJob() {
 		return nil
 	}
+	m.viewer.reloaded = time.Now()
 	jobs := m.jobs()
 	if jobs == nil {
 		return fmt.Errorf("no jobs here")
@@ -387,8 +394,10 @@ func (m model) updateViewer(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		running := v.status.State == tools.JobRunning
-		if err := m.reloadViewer(); err != nil {
-			v.notice = err.Error()
+		if !running || time.Since(v.reloaded) >= viewerRefresh {
+			if err := m.reloadViewer(); err != nil {
+				v.notice = err.Error()
+			}
 		}
 		if running {
 			return m, m.tickViewer()
@@ -724,12 +733,33 @@ func (m model) viewerView() string {
 	return body
 }
 
+// jobSign is a job's sign of how it stands, as it turns now, and its
+// colour: an arc while the job runs, filled once done, a cross when it
+// failed, a bar when it stopped with mo.
+func jobSign(status tools.JobStatus) (string, color.Color) {
+	colors := uiNow()
+	switch status.State {
+	case tools.JobRunning:
+		return arc(), col(colors.warning)
+	case tools.JobDone:
+		return markDone, col(colors.green)
+	case tools.JobLost:
+		return markStopped, col(colors.faint)
+	}
+	return markFailed, col(colors.red)
+}
+
 // viewerBody is the header, the lines in view and the help or the search
 // being typed, width columns wide.
 func (m model) viewerBody(width int) string {
 	v := m.viewer
 	rows := m.viewerRows()
-	header := toolName().Render(fmt.Sprintf("Job %d", v.id)) + " " + dimStyle.Render(oneLine(v.status.Phrase(), width-8))
+	sign, tint := jobSign(v.status)
+	stand := dimStyle
+	if v.status.State == tools.JobRunning {
+		stand = lipgloss.NewStyle().Foreground(warning())
+	}
+	header := lipgloss.NewStyle().Foreground(tint).Render(sign) + " " + toolName().Render(fmt.Sprintf("Job %d", v.id)) + " · " + stand.Render(oneLine(v.status.Phrase(), width-12))
 	help := viewerHelp
 	if v.placeholder {
 		header = toolName().Render("Files") + " " + dimStyle.Render("choose one in the tree · only you see it")
