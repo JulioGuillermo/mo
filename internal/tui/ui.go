@@ -25,6 +25,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/jg/mo/internal/agent"
+	"github.com/jg/mo/internal/auth"
 	"github.com/jg/mo/internal/config"
 	"github.com/jg/mo/internal/gitops"
 	"github.com/jg/mo/internal/llm"
@@ -43,8 +44,11 @@ type Session struct {
 	Agent    *agent.Agent
 	Provider string
 	Model    string
-	Config   config.Config
-	WorkDir  string
+	// TokenSink gives a sign-in the provider in use its new token at once;
+	// nil when the provider borrows its login, read at each request.
+	TokenSink auth.TokenSink
+	Config    config.Config
+	WorkDir   string
 	// Reload builds a session from the user file given and the project's:
 	// the one given, which the user made, or the one on disk when nil.
 	Reload func(userLayer config.Config, projectLayer *config.Config) (Session, error)

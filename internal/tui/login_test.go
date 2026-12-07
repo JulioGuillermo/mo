@@ -10,6 +10,7 @@ package tui
 // | OL-12 | Happy    | /login and a space list the providers that sign in                           | P1       |
 // | OL-13 | Happy    | Tab on /login asks for the provider; tab on one writes it ready to run       | P1       |
 // | OL-14 | Edge     | /logout lists only the providers that are signed in                          | P2       |
+// | OL-15 | Happy    | The session's token sink is offered only to the provider in use              | P1       |
 
 import (
 	"slices"
@@ -107,7 +108,24 @@ func TestSignInButtons(t *testing.T) {
 			t.Errorf("client credentials: %v", labels(actions))
 		}
 	})
+
+	t.Run("OL-15 the session's sink is offered only to the provider in use", func(t *testing.T) {
+		m := conversationModel()
+		m.session.Provider = "antigravity"
+		sink := &recordingSink{}
+		m.session.TokenSink = sink
+		if m.tokenSinkFor("antigravity") != auth.TokenSink(sink) {
+			t.Error("the provider in use got no sink")
+		}
+		if m.tokenSinkFor("codex") != nil {
+			t.Error("another provider got the session's sink")
+		}
+	})
 }
+
+type recordingSink struct{}
+
+func (s *recordingSink) SetToken(*oauth2.Token) {}
 
 func TestLoginSuggestions(t *testing.T) {
 	t.Setenv("XDG_DATA_HOME", t.TempDir())

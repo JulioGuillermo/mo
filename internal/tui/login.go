@@ -31,6 +31,15 @@ func (m model) login(argument string) (tea.Model, tea.Cmd) {
 	return m.loginTo(provider, *settings.OAuth)
 }
 
+// tokenSinkFor is the session's sink when the provider signing in is the
+// one in use; nil otherwise, its token reaching a session when built.
+func (m model) tokenSinkFor(provider string) auth.TokenSink {
+	if provider != m.session.Provider {
+		return nil
+	}
+	return m.session.TokenSink
+}
+
 // loginTo signs in to a provider with the given settings, which may be a
 // form's not saved yet.
 func (m model) loginTo(provider string, oauth config.OAuth) (tea.Model, tea.Cmd) {
@@ -40,9 +49,10 @@ func (m model) loginTo(provider string, oauth config.OAuth) (tea.Model, tea.Cmd)
 			bridge.send(signInPageMsg{url: prompt.URL, code: prompt.Code})
 		}
 	}
+	sink := m.tokenSinkFor(provider)
 	note := printText(m.printer.Note("signing in to " + provider + "…"))
 	return m, tea.Batch(note, func() tea.Msg {
-		return loginMsg{provider: provider, err: auth.Login(context.Background(), provider, oauth, show)}
+		return loginMsg{provider: provider, err: auth.Login(context.Background(), provider, oauth, show, sink)}
 	})
 }
 

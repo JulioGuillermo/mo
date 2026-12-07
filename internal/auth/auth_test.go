@@ -65,7 +65,7 @@ func TestLogin(t *testing.T) {
 		server, _ := fakeServer(t)
 		var shown Prompt
 
-		err := Login(context.Background(), "corp", settingsFor(server, config.OAuthDevice), func(prompt Prompt) { shown = prompt })
+		err := Login(context.Background(), "corp", settingsFor(server, config.OAuthDevice), func(prompt Prompt) { shown = prompt }, nil)
 
 		token, _ := NewSource("corp", settingsFor(server, config.OAuthDevice)).Token(context.Background())
 		info, _ := os.Stat(tokenPath("corp"))
@@ -85,7 +85,7 @@ func TestLogin(t *testing.T) {
 		}
 		t.Cleanup(func() { openBrowser = func(string) {} })
 
-		err := Login(context.Background(), "corp", settingsFor(server, config.OAuthBrowser), func(Prompt) {})
+		err := Login(context.Background(), "corp", settingsFor(server, config.OAuthBrowser), func(Prompt) {}, nil)
 
 		token, _ := Load("corp")
 		if err != nil || token == nil || token.AccessToken != "from-browser" {
@@ -154,7 +154,7 @@ func TestLogin(t *testing.T) {
 		settings := settingsFor(server, config.OAuthBrowser)
 		settings.RedirectURL = redirect
 
-		err := Login(context.Background(), "corp", settings, func(Prompt) {})
+		err := Login(context.Background(), "corp", settings, func(Prompt) {}, nil)
 
 		token, _ := Load("corp")
 		if err != nil || asked != redirect || token == nil {
@@ -184,7 +184,7 @@ func TestLogin(t *testing.T) {
 		t.Cleanup(func() { openBrowser = func(string) {} })
 		settings := config.OAuth{Flow: config.OAuthBrowser, JSON: true, ClientID: "cli", AuthURL: server.URL + "/authorize", TokenURL: server.URL + "/token", Scopes: []string{"a", "b"}}
 
-		if err := Login(context.Background(), "claude", settings, func(Prompt) {}); err != nil {
+		if err := Login(context.Background(), "claude", settings, func(Prompt) {}, nil); err != nil {
 			t.Fatal(err)
 		}
 		_ = Save("claude", &oauth2.Token{AccessToken: "old", RefreshToken: "r1", Expiry: time.Now().Add(-time.Hour)})
@@ -236,6 +236,46 @@ func TestLogin(t *testing.T) {
 
 		if err == nil || !strings.Contains(err.Error(), "refused") || !strings.Contains(err.Error(), "no copilot") {
 			t.Errorf("err %v", err)
+		}
+	})
+
+	t.Run("AU-10 a sign-in gives its token to the sink, in place of the cached one", func(t *testing.T) {
+		t.Setenv("XDG_DATA_HOME", t.TempDir())
+		server, _ := fakeServer(t)
+		_ = Save("corp", &oauth2.Token{AccessToken: "old", Expiry: time.Now().Add(time.Hour)})
+		source := NewSource("corp", settingsFor(server, config.OAuthDevice))
+
+		before, _ := source.Token(context.Background())
+		err := Login(context.Background(), "corp", settingsFor(server, config.OAuthDevice), func(Prompt) {}, source)
+		after, _ := source.Token(context.Background())
+
+		if err != nil || before != "old" || after != "from-device" {
+			t.Errorf("tokens %q %q err %v", before, after, err)
+		}
+	})
+
+	t.Run("AU-11 a new token forgets the bearer asked with the old one", func(t *testing.T) {
+		t.Setenv("XDG_DATA_HOME", t.TempDir())
+		calls := 0
+		var seen http.Header
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls++
+			seen = r.Header
+			fmt.Fprintf(w, `{"token":"copilot-%d","expires_at":%d}`, calls, time.Now().Add(time.Hour).Unix())
+		}))
+		defer server.Close()
+		_ = Save("copilot", &oauth2.Token{AccessToken: "gho_x", Expiry: time.Now().Add(time.Hour)})
+		source := NewSource("copilot", config.OAuth{Flow: config.OAuthDevice, ExchangeURL: server.URL})
+
+		first, _ := source.Token(context.Background())
+		source.SetToken(&oauth2.Token{AccessToken: "gho_y", Expiry: time.Now().Add(time.Hour)})
+		second, _ := source.Token(context.Background())
+
+		if first != "copilot-1" || second != "copilot-2" || calls != 2 {
+			t.Errorf("tokens %q %q calls %d", first, second, calls)
+		}
+		if seen.Get("Authorization") != "token gho_y" {
+			t.Errorf("asked with %q", seen.Get("Authorization"))
 		}
 	})
 }

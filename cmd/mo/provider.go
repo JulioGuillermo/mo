@@ -29,6 +29,10 @@ type chosenProvider struct {
 	model    string
 	window   int
 	provider llm.Provider
+	// tokenSource is the OAuth source of the provider, for a sign-in to
+	// hand its new token to; nil when the provider borrows its login or
+	// signs in with neither.
+	tokenSource *auth.Source
 	// windowFrom says where the window came from: the settings, the server,
 	// or mo's default.
 	windowFrom string
@@ -63,7 +67,7 @@ func chooseProvider(ctx context.Context, cfg config.Config, name, model string, 
 		known := slices.Sorted(maps.Keys(cfg.Providers))
 		return chosenProvider{}, fmt.Errorf("unknown provider %q (known: %s; see mo -detect)", name, strings.Join(known, ", "))
 	}
-	token := auth.TokenFor(name, settings)
+	token, tokenSource := auth.TokenFor(name, settings)
 	client := loaded.ProviderClient(name, settings)
 	if token == nil && settings.NeedsKey() && settings.Key() == "" {
 		return chosenProvider{}, fmt.Errorf("%s needs an API key and none was found (%s)", name, keyOrigin(settings))
@@ -88,7 +92,7 @@ func chooseProvider(ctx context.Context, cfg config.Config, name, model string, 
 		}
 		window, from, llama := openAIWindow(ctx, provider, model, cfg.Context.Window)
 		provider.PromptProgress = llama
-		return chosenProvider{name: name, model: model, window: window, provider: provider, windowFrom: from}, nil
+		return chosenProvider{name: name, model: model, window: window, provider: provider, tokenSource: tokenSource, windowFrom: from}, nil
 	case "anthropic", "claude-code":
 		key := settings.Key()
 		if key == "" && token == nil && client == nil {
@@ -103,7 +107,7 @@ func chooseProvider(ctx context.Context, cfg config.Config, name, model string, 
 		if window == 0 {
 			window, from = anthropicWindow(ctx, provider, model)
 		}
-		return chosenProvider{name: name, model: model, window: window, provider: provider, windowFrom: from}, nil
+		return chosenProvider{name: name, model: model, window: window, provider: provider, tokenSource: tokenSource, windowFrom: from}, nil
 	case "responses":
 		if token == nil && client == nil {
 			return chosenProvider{}, fmt.Errorf("%s needs a sign-in: set providers.%s.oauth", name, name)
@@ -115,7 +119,7 @@ func chooseProvider(ctx context.Context, cfg config.Config, name, model string, 
 		if window == 0 {
 			window, from = defaultResponsesWindow, windowFromDefault
 		}
-		return chosenProvider{name: name, model: model, window: window, provider: &llm.Responses{BaseURL: settings.BaseURL, Token: token, Client: client}, windowFrom: from}, nil
+		return chosenProvider{name: name, model: model, window: window, provider: &llm.Responses{BaseURL: settings.BaseURL, Token: token, Client: client}, tokenSource: tokenSource, windowFrom: from}, nil
 	case "cloudcode":
 		if model == "" {
 			return chosenProvider{}, fmt.Errorf("%s needs a model: use -m or set model in the config", name)
@@ -124,7 +128,7 @@ func chooseProvider(ctx context.Context, cfg config.Config, name, model string, 
 		if window == 0 {
 			window, from = defaultCloudCodeWindow(model), windowFromDefault
 		}
-		return chosenProvider{name: name, model: model, window: window, provider: &llm.CloudCode{BaseURL: settings.BaseURL, Token: token, Client: client, Version: settings.Version, NoPreamble: settings.Preamble != nil && !*settings.Preamble}, windowFrom: from}, nil
+		return chosenProvider{name: name, model: model, window: window, provider: &llm.CloudCode{BaseURL: settings.BaseURL, Token: token, Client: client, Version: settings.Version, NoPreamble: settings.Preamble != nil && !*settings.Preamble}, tokenSource: tokenSource, windowFrom: from}, nil
 	}
 	return chosenProvider{}, fmt.Errorf("provider %q has unknown type %q (use openai, anthropic, claude-code, responses or cloudcode)", name, settings.Protocol)
 }

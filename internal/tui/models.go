@@ -49,7 +49,7 @@ type modelsMsg struct {
 func listModels(ctx context.Context, provider string, settings config.ProviderConfig, client *http.Client) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, modelsTimeout)
 	defer cancel()
-	token := auth.TokenFor(provider, settings)
+	token, _ := auth.TokenFor(provider, settings)
 	switch settings.Protocol {
 	case "cloudcode":
 		return (&llm.CloudCode{BaseURL: settings.BaseURL, Token: token, Client: client, Version: settings.Version}).ListModels(ctx)

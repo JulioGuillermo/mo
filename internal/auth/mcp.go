@@ -134,7 +134,7 @@ func MCPLogin(ctx context.Context, server, resource string, overrides *config.OA
 	if err != nil {
 		return err
 	}
-	err = Login(ctx, MCPKey(server), registered.settings(resource, overrides), show)
+	err = Login(ctx, MCPKey(server), registered.settings(resource, overrides), show, nil)
 	if err == nil || overrides != nil && overrides.ClientID != "" || !strings.Contains(err.Error(), "listening for the sign-in answer") {
 		return err
 	}
@@ -145,7 +145,7 @@ func MCPLogin(ctx context.Context, server, resource string, overrides *config.OA
 	if err != nil {
 		return err
 	}
-	return Login(ctx, MCPKey(server), registered.settings(resource, overrides), show)
+	return Login(ctx, MCPKey(server), registered.settings(resource, overrides), show, nil)
 }
 
 // mcpClientFor is the client to sign in with: the one kept, the one the

@@ -33,8 +33,10 @@ func NewBorrowed(from string, settings config.OAuth, renew bool) *Borrowed {
 }
 
 // TokenFor is the bearer source of a provider: a borrowed sign-in, or its
-// own; nil when it signs in with neither.
-func TokenFor(name string, settings config.ProviderConfig) func(context.Context) (string, error) {
+// own; nil when it signs in with neither. It also gives the source behind
+// an OAuth sign-in, for a new sign-in to hand its token to; nil for a
+// borrowed one, which reads the app at each request.
+func TokenFor(name string, settings config.ProviderConfig) (func(context.Context) (string, error), *Source) {
 	switch {
 	case settings.TokenFrom != "":
 		oauth := settings.OAuth
@@ -44,13 +46,14 @@ func TokenFor(name string, settings config.ProviderConfig) func(context.Context)
 		if oauth == nil {
 			return func(context.Context) (string, error) {
 				return "", fmt.Errorf("%s: no way to renew the login of %s", name, login.Name(settings.TokenFrom))
-			}
+			}, nil
 		}
-		return NewBorrowed(settings.TokenFrom, *oauth, settings.TokenRenew).Token
+		return NewBorrowed(settings.TokenFrom, *oauth, settings.TokenRenew).Token, nil
 	case settings.OAuth != nil:
-		return NewSource(name, *settings.OAuth).WithHeaders(settings.Headers).Token
+		source := NewSource(name, *settings.OAuth).WithHeaders(settings.Headers)
+		return source.Token, source
 	}
-	return nil
+	return nil, nil
 }
 
 func (b *Borrowed) Token(ctx context.Context) (string, error) {

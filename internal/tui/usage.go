@@ -124,7 +124,7 @@ func askUsage(ctx context.Context, name string, settings config.ProviderConfig, 
 	if !hasPlan(settings) {
 		return providerUsage{provider: name, none: "no plan limits to ask about: paid by use, or local"}
 	}
-	token := auth.TokenFor(name, settings)
+	token, _ := auth.TokenFor(name, settings)
 	var ask func(context.Context) ([]llm.Quota, error)
 	switch settings.Protocol {
 	case "claude-code":

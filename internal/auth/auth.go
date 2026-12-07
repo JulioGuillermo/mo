@@ -128,6 +128,23 @@ func (s *Source) WithHeaders(headers map[string]string) *Source {
 	return s
 }
 
+// TokenSink takes the token a sign-in just gave, so a session already
+// using the provider adopts it at once.
+type TokenSink interface {
+	SetToken(token *oauth2.Token)
+}
+
+// SetToken keeps in place the token a sign-in gave, and forgets the bearer
+// asked with the old one.
+func (s *Source) SetToken(token *oauth2.Token) {
+	s.mu.Lock()
+	s.token = token
+	s.mu.Unlock()
+	s.exchangeMu.Lock()
+	s.exchanged, s.exchangedUntil = "", time.Time{}
+	s.exchangeMu.Unlock()
+}
+
 // Token is the bearer to send: a valid access token, or what the provider
 // gives in exchange for it. ErrNeedsLogin says how to get one.
 func (s *Source) Token(ctx context.Context) (string, error) {
@@ -195,8 +212,9 @@ type Prompt struct {
 }
 
 // Login signs in to a provider with its flow, telling the user what to do
-// through show, and keeps the token.
-func Login(ctx context.Context, provider string, settings config.OAuth, show func(Prompt)) error {
+// through show, and keeps the token. The sink, when given, takes the token
+// at once, for a session already using the provider.
+func Login(ctx context.Context, provider string, settings config.OAuth, show func(Prompt), sink TokenSink) error {
 	ctx, cancel := context.WithTimeout(ctx, loginTimeout)
 	defer cancel()
 	var token *oauth2.Token
@@ -215,7 +233,13 @@ func Login(ctx context.Context, provider string, settings config.OAuth, show fun
 	if err != nil {
 		return err
 	}
-	return Save(provider, token)
+	if err := Save(provider, token); err != nil {
+		return err
+	}
+	if sink != nil {
+		sink.SetToken(token)
+	}
+	return nil
 }
 
 func deviceLogin(ctx context.Context, settings config.OAuth, show func(Prompt)) (*oauth2.Token, error) {
