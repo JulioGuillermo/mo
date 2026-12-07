@@ -39,6 +39,7 @@ package config
 // | CF-36 | Happy    | The task list goes back after compacting by default; the three choices are read and another is refused | P0 |
 // | CF-37 | Happy    | The memory index is on by default: 20 memos, 120 chars, by priority | P1       |
 // | CF-38 | Happy    | A file tunes the index; 0 or less is no limit, another sort is refused | P1       |
+// | CF-39 | Happy    | IndexOpts puts unset caps at their defaults and keeps what is set       | P1       |
 
 import (
 	"fmt"
@@ -329,6 +330,18 @@ func TestMemoryIndexSettings(t *testing.T) {
 		writeConfig(t, filepath.Join(configHome, "mo", "config.toml"), "[memory]\nindex_sort = \"oldest\"\n")
 		if _, err := Load(t.TempDir()); err == nil {
 			t.Error("an unknown index_sort was accepted")
+		}
+	})
+
+	t.Run("CF-39 IndexOpts puts unset caps at their defaults and keeps what is set", func(t *testing.T) {
+		m := Memory{}
+		if opts := m.IndexOpts(); opts.MaxItems != DefaultMemoryIndexItems || opts.MaxChars != DefaultMemoryIndexChars || opts.Sort != "" {
+			t.Errorf("opts = %+v", opts)
+		}
+
+		m.IndexMaxItems, m.IndexMaxChars, m.IndexSort = ptr(5), ptr(80), "name"
+		if opts := m.IndexOpts(); opts.MaxItems != 5 || opts.MaxChars != 80 || opts.Sort != "name" {
+			t.Errorf("opts = %+v", opts)
 		}
 	})
 }

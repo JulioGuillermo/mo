@@ -65,8 +65,8 @@ func TestInstructions(t *testing.T) {
 	})
 
 	t.Run("IN-03 the prompt holds each file with its path; none adds nothing", func(t *testing.T) {
-		with := SystemPrompt("", "/w", []Instruction{{Path: "/w/AGENTS.md", Text: "Run go test before finishing."}})
-		without := SystemPrompt("", "/w", nil)
+		with := SystemPrompt("", "/w", []Instruction{{Path: "/w/AGENTS.md", Text: "Run go test before finishing."}}, "")
+		without := SystemPrompt("", "/w", nil, "")
 
 		if !strings.Contains(with, `<instructions path="/w/AGENTS.md">`+"\nRun go test before finishing.\n</instructions>") || strings.Contains(without, "instructions") {
 			t.Errorf("with:\n%s\nwithout:\n%s", with, without)

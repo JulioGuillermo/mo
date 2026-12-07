@@ -583,6 +583,21 @@ const (
 	DefaultMemoryIndexChars = 120
 )
 
+// IndexOpts are the memo index's limits and order, the settings left unset
+// at their defaults.
+func (m Memory) IndexOpts() tools.IndexOpts {
+	opts := tools.IndexOpts{Sort: m.IndexSort}
+	opts.MaxItems = DefaultMemoryIndexItems
+	if m.IndexMaxItems != nil {
+		opts.MaxItems = *m.IndexMaxItems
+	}
+	opts.MaxChars = DefaultMemoryIndexChars
+	if m.IndexMaxChars != nil {
+		opts.MaxChars = *m.IndexMaxChars
+	}
+	return opts
+}
+
 type ProviderConfig struct {
 	Protocol   string `toml:"type,omitempty"`
 	BaseURL    string `toml:"base_url,omitempty"`

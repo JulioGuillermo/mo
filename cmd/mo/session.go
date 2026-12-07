@@ -190,7 +190,7 @@ func buildSession(ctx context.Context, workDir string, cfg config.Config, choice
 	if err != nil {
 		return tui.Session{}, err
 	}
-	system := agent.SystemPrompt(cfg.SystemPrompt, workDir, instructions)
+	system := agent.SystemPrompt(cfg.SystemPrompt, workDir, instructions, memoryIndex(cfg, env))
 	if loaded.team != nil && *cfg.Agents.Enabled {
 		subagents, err := subagentBuilder(ctx, cfg, chosen, env, options, policy, confirm, system, loaded.plugins)
 		if err != nil {
@@ -374,6 +374,15 @@ func toolEnv(workDir, memoryDir string) tools.Env {
 		ProtectedPaths: []string{filepath.Dir(config.UserFile()), config.ProjectDir(workDir), config.LegacyProjectFile(workDir), memoryDir},
 		MemoryDir:      memoryDir,
 	}
+}
+
+// memoryIndex is the index of memo summaries for the system prompt, empty
+// when the settings keep the index off.
+func memoryIndex(cfg config.Config, env tools.Env) string {
+	if !*cfg.Memory.Index {
+		return ""
+	}
+	return tools.MemoryIndex(env, cfg.Memory.IndexOpts())
 }
 
 // newAgent is an agent as the config says, on the provider chosen.
