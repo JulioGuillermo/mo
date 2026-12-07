@@ -11,6 +11,7 @@ package main
 // | SA-07 | Security | A type's permissions are the stricter of its own and the session's; its deny adds | P0 |
 // | SA-08 | Error    | An unknown type is refused, naming the types                             | P1       |
 // | SA-09 | Happy    | The agent tool of the main agent takes type and points to action types   | P0       |
+// | SA-10 | Happy    | The factory builds from the live system, so a refresh reaches later subagents | P0 |
 
 import (
 	"context"
@@ -55,7 +56,7 @@ func TestSubagents(t *testing.T) {
 		cfg := config.Defaults()
 		policy, _ := permissions.New(permissions.ModeEdits, nil, nil)
 		env := tools.Env{WorkDir: t.TempDir(), Titles: tools.NewTitles()}
-		build, err := subagentBuilder(context.Background(), cfg, chosenProvider{model: "m"}, env, tools.Options{}, policy, nil, "BASE", nil)
+		build, err := subagentBuilder(context.Background(), cfg, chosenProvider{model: "m"}, env, tools.Options{}, policy, nil, team.NewSystem("BASE"), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +85,7 @@ func TestSubagents(t *testing.T) {
 		t.Cleanup(loaded.team.Close)
 		session, err := buildSession(context.Background(), workDir, cfg, sessionChoice{}, loaded)
 		policy, _ := permissions.New(permissions.ModeEdits, nil, nil)
-		build, _ := subagentBuilder(context.Background(), cfg, chosenProvider{model: "m"}, tools.Env{WorkDir: workDir}, tools.Options{}, policy, nil, "", nil)
+		build, _ := subagentBuilder(context.Background(), cfg, chosenProvider{model: "m"}, tools.Env{WorkDir: workDir}, tools.Options{}, policy, nil, team.NewSystem(""), nil)
 		subagent, _ := build(team.Info{ID: 1, Depth: 1, Name: "s"}, nil, parentStub{})
 
 		if err != nil || slices.Contains(toolNamesOf(session.Agent.Tools), tools.TellParentName) || !slices.Contains(toolNamesOf(subagent.Tools), tools.TellParentName) {
@@ -101,7 +102,7 @@ func TestSubagents(t *testing.T) {
 		if policy == nil {
 			policy, _ = permissions.New(permissions.ModeEdits, nil, nil)
 		}
-		build, err := subagentBuilder(context.Background(), cfg, chosenProvider{name: "main", model: "big"}, tools.Env{WorkDir: workDir}, options, policy, nil, "BASE", loaded.plugins)
+		build, err := subagentBuilder(context.Background(), cfg, chosenProvider{name: "main", model: "big"}, tools.Env{WorkDir: workDir}, options, policy, nil, team.NewSystem("BASE"), loaded.plugins)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,6 +230,25 @@ func TestSubagents(t *testing.T) {
 		}
 		if err != nil || strings.Contains(spec, "reviews a diff") || !strings.Contains(spec, `{"action":"types"}`) {
 			t.Errorf("err %v spec %s", err, spec)
+		}
+	})
+
+	t.Run("SA-10 the factory builds from the current system, so a refresh reaches subagents made after", func(t *testing.T) {
+		cfg := config.Defaults()
+		policy, _ := permissions.New(permissions.ModeEdits, nil, nil)
+		env := tools.Env{WorkDir: t.TempDir(), Titles: tools.NewTitles()}
+		sys := team.NewSystem("BASE")
+		build, err := subagentBuilder(context.Background(), cfg, chosenProvider{model: "m"}, env, tools.Options{}, policy, nil, sys, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		before, _ := build(team.Info{ID: 1, Depth: 1, Name: "a"}, nil, nil)
+		sys.Set("FRESH")
+		after, _ := build(team.Info{ID: 2, Depth: 1, Name: "b"}, nil, nil)
+
+		if !strings.HasPrefix(before.System, "BASE") || !strings.HasPrefix(after.System, "FRESH") {
+			t.Errorf("before %q after %q", before.System, after.System)
 		}
 	})
 }

@@ -15,14 +15,14 @@ const readOnlyResult = "/btw only reads: this call would change something. Answe
 // would change something.
 func (a *Agent) Aside(registry *tools.Registry, history []llm.Message, readOnly bool) *Agent {
 	a.modelMu.RLock()
-	model, window := a.Model, a.Window
+	model, window, system := a.Model, a.Window, a.System
 	a.modelMu.RUnlock()
 	aside := &Agent{
 		Provider:      a.Provider,
 		ProviderName:  a.ProviderName,
 		Model:         model,
 		Window:        window,
-		System:        a.System,
+		System:        system,
 		MaxTokens:     a.MaxTokens,
 		Effort:        a.Effort,
 		Tools:         registry,

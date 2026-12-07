@@ -79,6 +79,9 @@ type Session struct {
 
 	// Team runs the subagents; nil when mo cannot start any.
 	Team *team.Team
+	// SubagentSystem is the system prompt the subagent factory builds from;
+	// a /new hands it a fresh one. Nil when mo cannot start any.
+	SubagentSystem *team.System
 	// Peers are the other mo instances, this one among them once started.
 	Peers *peers.Node
 	// BtwTools are the tools of /btw, or of /btw! with bang.

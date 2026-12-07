@@ -8,6 +8,14 @@ func (a *Agent) SetVisuals(note string) {
 	a.visuals = note
 }
 
+// SetSystem keeps in place the system prompt the agent runs with, as a new
+// conversation hands it a fresh one. It is safe to call while a turn runs.
+func (a *Agent) SetSystem(prompt string) {
+	a.modelMu.Lock()
+	defer a.modelMu.Unlock()
+	a.System = prompt
+}
+
 func (a *Agent) visualsNote() string {
 	a.modelMu.RLock()
 	defer a.modelMu.RUnlock()

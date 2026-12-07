@@ -193,8 +193,10 @@ func buildSession(ctx context.Context, workDir string, cfg config.Config, choice
 		return tui.Session{}, err
 	}
 	system := agent.SystemPrompt(cfg.SystemPrompt, workDir, instructions, memoryIndex(cfg, env))
+	var subagentSystem *team.System
 	if loaded.team != nil && *cfg.Agents.Enabled {
-		subagents, err := subagentBuilder(ctx, cfg, chosen, env, options, policy, confirm, system, loaded.plugins)
+		subagentSystem = team.NewSystem(system)
+		subagents, err := subagentBuilder(ctx, cfg, chosen, env, options, policy, confirm, subagentSystem, loaded.plugins)
 		if err != nil {
 			return tui.Session{}, err
 		}
@@ -283,6 +285,7 @@ func buildSession(ctx context.Context, workDir string, cfg config.Config, choice
 
 		ToolDescriptions: toolDescriptions(hub, loaded.plugins),
 		Team:             loaded.team,
+		SubagentSystem:   subagentSystem,
 		Peers:            loaded.peers,
 		BtwTools:         btwTools(env, options, cfg.Tools),
 	}, nil

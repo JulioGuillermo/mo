@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"image/color"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -417,6 +418,11 @@ func (m model) rewind(prompt agent.Prompt) (tea.Model, tea.Cmd) {
 func (m *model) newConversation() {
 	m.worked = 0
 	m.session.Agent.Clear()
+	fresh := freshSystem(m.session)
+	m.session.Agent.SetSystem(fresh)
+	if m.session.SubagentSystem != nil {
+		m.session.SubagentSystem.Set(fresh)
+	}
 	if m.session.Team != nil {
 		m.session.Team.Restore(nil)
 	}
@@ -432,6 +438,18 @@ func (m *model) newConversation() {
 	m.scrolled = false
 	m.vim.line = 0
 	m.uiOpen = 0
+}
+
+// freshSystem is the system prompt for this session now: the custom prompt,
+// the working directory, the instruction files and the memo index, read now.
+func freshSystem(s Session) string {
+	cfg := s.Config
+	instructions := agent.FindInstructions(cfg.InstructionFiles(), filepath.Join(config.ConfigHome(), "mo"), s.WorkDir)
+	index := ""
+	if cfg.Memory.Index != nil && *cfg.Memory.Index {
+		index = s.Agent.Tools.MemoryIndex(s.Agent.MemoryIndexOpts)
+	}
+	return agent.SystemPrompt(cfg.SystemPrompt, s.WorkDir, instructions, index)
 }
 
 func oneLine(text string, length int) string {

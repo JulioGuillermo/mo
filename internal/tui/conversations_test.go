@@ -16,6 +16,7 @@ package tui
 // | CV-10 | Happy    | mo -r opens on the list of the folder's conversations; -c on the latest; neither, on none | P1 |
 // | CV-11 | Happy    | While the model works, each step is saved, from the copy its step gave  | P0       |
 // | CV-12 | Happy    | Exiting saves the conversation as it stands, its subagents with it      | P0       |
+// | CV-13 | Happy    | /new rebuilds the prompt, so a memo written since the start shows in the index | P0 |
 
 import (
 	"fmt"
@@ -33,6 +34,7 @@ import (
 	"github.com/jg/mo/internal/llm"
 	"github.com/jg/mo/internal/sessions"
 	"github.com/jg/mo/internal/team"
+	"github.com/jg/mo/internal/tools"
 )
 
 func savedModel(t *testing.T) model {
@@ -367,6 +369,38 @@ func TestRemoveMark(t *testing.T) {
 	at := len([]rune(line[:column]))
 	if !onRemoveMark(line, at) || onRemoveMark(line, at+6) {
 		t.Errorf("the mark is at column %d", at)
+	}
+}
+
+func TestFreshSystem(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Instructions.Files = nil
+	workDir := t.TempDir()
+	memoryDir := t.TempDir()
+	session := Session{
+		Config:  cfg,
+		WorkDir: workDir,
+		Agent: &agent.Agent{
+			Tools:           tools.NewRegistry(tools.Env{WorkDir: workDir, MemoryDir: memoryDir}, tools.Options{}),
+			MemoryIndexOpts: cfg.Memory.IndexOpts(),
+		},
+	}
+
+	if got := freshSystem(session); strings.Contains(got, "Index of memo summaries") {
+		t.Errorf("index shown with no memos: %q", got)
+	}
+
+	if err := os.MkdirAll(filepath.Join(memoryDir, "global"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	memo := "---\nsummary: the test memo\n---\n\nbody"
+	if err := os.WriteFile(filepath.Join(memoryDir, "global", "note.md"), []byte(memo), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	got := freshSystem(session)
+	if !strings.Contains(got, "Index of memo summaries") || !strings.Contains(got, "the test memo") {
+		t.Errorf("memo index missing: %q", got)
 	}
 }
 

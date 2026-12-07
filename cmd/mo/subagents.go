@@ -22,7 +22,7 @@ import (
 // deepest level has no agent tool. A subagent of a type from the settings
 // has what the type says instead.
 func subagentBuilder(ctx context.Context, cfg config.Config, main chosenProvider, env tools.Env, options tools.Options,
-	policy *permissions.Policy, confirm []string, system string, loaded *plugins.Set) (team.Builder, error) {
+	policy *permissions.Policy, confirm []string, sys *team.System, loaded *plugins.Set) (team.Builder, error) {
 	plain := main
 	if provider, model, ok := strings.Cut(cfg.Agents.Model, "/"); ok {
 		var err error
@@ -58,7 +58,7 @@ func subagentBuilder(ctx context.Context, cfg config.Config, main chosenProvider
 		own.Peers = nil
 		own.Todos = tools.NewTodos()
 		registry := tools.NewRegistry(own, optionsFor(options, kind))
-		prompt := system + "\n\n" + team.Prompt(info, below != nil)
+		prompt := sys.Get() + "\n\n" + team.Prompt(info, below != nil)
 		if kind.Prompt != "" {
 			prompt += "\n\n" + kind.Prompt
 		}
