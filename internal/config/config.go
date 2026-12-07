@@ -560,7 +560,28 @@ const (
 
 type Memory struct {
 	Dir string `toml:"dir,omitempty"`
+	// Index injects the index of memo summaries at the start of a session;
+	// unset is true.
+	Index *bool `toml:"index,omitempty"`
+	// IndexOnCompact injects the index again after each compaction, where
+	// memos written mid-session first show up; unset is true.
+	IndexOnCompact *bool `toml:"index_on_compact,omitempty"`
+	// IndexMaxItems is how many memos the index shows; 0 or less is all of
+	// them.
+	IndexMaxItems *int `toml:"index_max_items,omitempty"`
+	// IndexMaxChars is the most chars one summary takes in the index; 0 or
+	// less is all of it.
+	IndexMaxChars *int `toml:"index_max_chars,omitempty"`
+	// IndexSort orders the index: priority (higher first, ties by most
+	// recently updated), updated, created or name.
+	IndexSort string `toml:"index_sort,omitempty"`
 }
+
+// The index caps mo starts with.
+const (
+	DefaultMemoryIndexItems = 20
+	DefaultMemoryIndexChars = 120
+)
 
 type ProviderConfig struct {
 	Protocol   string `toml:"type,omitempty"`
@@ -687,7 +708,7 @@ func Defaults() Config {
 			BtwBang:      []string{"*"},
 		},
 		Context:      Context{CompactAt: ptr(0.75), Strategy: "compact", KeepReasoning: ReasoningTurn, Todo: TodoInjectCompact},
-		Memory:       Memory{Dir: defaultMemoryDir()},
+		Memory:       Memory{Dir: defaultMemoryDir(), Index: ptr(true), IndexOnCompact: ptr(true), IndexMaxItems: ptr(DefaultMemoryIndexItems), IndexMaxChars: ptr(DefaultMemoryIndexChars), IndexSort: "priority"},
 		Skills:       Skills{Mode: tools.ModeFull},
 		Instructions: Instructions{Enabled: ptr(true), Files: []string{"AGENTS.md", "AGENT.md"}},
 		Web:          Web{Search: web.SearchDuckDuckGo},
@@ -817,6 +838,9 @@ func validate(cfg Config) error {
 	}
 	if !slices.Contains([]string{"disk", "memory", "none"}, cfg.Tools.Outputs) {
 		return fmt.Errorf("tools.outputs %q: use disk, memory or none", cfg.Tools.Outputs)
+	}
+	if !slices.Contains([]string{"priority", "updated", "created", "name"}, cfg.Memory.IndexSort) {
+		return fmt.Errorf("memory.index_sort %q: use priority, updated, created or name", cfg.Memory.IndexSort)
 	}
 	if cfg.Tools.OutputTurns < 0 {
 		return fmt.Errorf("tools.output_turns %d: use 0 to keep it all, or a number of turns", cfg.Tools.OutputTurns)
@@ -1005,6 +1029,19 @@ func merge(base, layer Config) Config {
 	base = mergeHarmless(base, layer)
 	base.Provider = override(base.Provider, layer.Provider)
 	base.Memory.Dir = override(base.Memory.Dir, expandHome(layer.Memory.Dir))
+	if layer.Memory.Index != nil {
+		base.Memory.Index = layer.Memory.Index
+	}
+	if layer.Memory.IndexOnCompact != nil {
+		base.Memory.IndexOnCompact = layer.Memory.IndexOnCompact
+	}
+	if layer.Memory.IndexMaxItems != nil {
+		base.Memory.IndexMaxItems = layer.Memory.IndexMaxItems
+	}
+	if layer.Memory.IndexMaxChars != nil {
+		base.Memory.IndexMaxChars = layer.Memory.IndexMaxChars
+	}
+	base.Memory.IndexSort = override(base.Memory.IndexSort, layer.Memory.IndexSort)
 	base.Web.Search = override(base.Web.Search, layer.Web.Search)
 	base.Web.SearchURL = override(base.Web.SearchURL, layer.Web.SearchURL)
 	base.Web.SearchKey = override(base.Web.SearchKey, layer.Web.SearchKey)

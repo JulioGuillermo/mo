@@ -37,6 +37,8 @@ package config
 // | CF-34 | Happy    | render.icons takes nerd, emoji or text, and refuses another         | P1       |
 // | CF-35 | Happy    | [voice] defaults to text+audio, played at the end and saved; a file changes each part, an unknown mode is refused | P0 |
 // | CF-36 | Happy    | The task list goes back after compacting by default; the three choices are read and another is refused | P0 |
+// | CF-37 | Happy    | The memory index is on by default: 20 memos, 120 chars, by priority | P1       |
+// | CF-38 | Happy    | A file tunes the index; 0 or less is no limit, another sort is refused | P1       |
 
 import (
 	"fmt"
@@ -279,6 +281,54 @@ func TestPhaseTwoFixes(t *testing.T) {
 
 		if err != nil || cfg.Memory.Dir != filepath.Join(home, "notes") {
 			t.Errorf("dir = %q err = %v", cfg.Memory.Dir, err)
+		}
+	})
+}
+
+func TestMemoryIndexSettings(t *testing.T) {
+	t.Run("CF-37 the memory index is on by default: 20 memos, 120 chars, by priority", func(t *testing.T) {
+		isolatedHome(t)
+
+		cfg, err := Load(t.TempDir())
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := cfg.Memory
+		if m.Index == nil || !*m.Index || m.IndexOnCompact == nil || !*m.IndexOnCompact {
+			t.Errorf("index = %+v", m)
+		}
+		if m.IndexMaxItems == nil || *m.IndexMaxItems != DefaultMemoryIndexItems || m.IndexMaxChars == nil || *m.IndexMaxChars != DefaultMemoryIndexChars {
+			t.Errorf("caps = %+v", m)
+		}
+		if m.IndexSort != "priority" {
+			t.Errorf("sort = %q", m.IndexSort)
+		}
+	})
+
+	t.Run("CF-38 a file tunes the index; 0 or less is no limit, another sort is refused", func(t *testing.T) {
+		configHome := isolatedHome(t)
+		writeConfig(t, filepath.Join(configHome, "mo", "config.toml"), "[memory]\nindex = false\nindex_max_items = 0\nindex_max_chars = -5\nindex_sort = \"updated\"\n")
+
+		cfg, err := Load(t.TempDir())
+
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := cfg.Memory
+		if m.Index == nil || *m.Index || m.IndexOnCompact == nil || !*m.IndexOnCompact {
+			t.Errorf("index = %+v", m)
+		}
+		if m.IndexMaxItems == nil || *m.IndexMaxItems != 0 || m.IndexMaxChars == nil || *m.IndexMaxChars != -5 {
+			t.Errorf("caps = %+v", m)
+		}
+		if m.IndexSort != "updated" {
+			t.Errorf("sort = %q", m.IndexSort)
+		}
+
+		writeConfig(t, filepath.Join(configHome, "mo", "config.toml"), "[memory]\nindex_sort = \"oldest\"\n")
+		if _, err := Load(t.TempDir()); err == nil {
+			t.Error("an unknown index_sort was accepted")
 		}
 	})
 }
