@@ -16,6 +16,7 @@ package tools
 // | JB-16 | Edge     | Switching conversations prunes nothing until a turn of the new one starts | P0 |
 // | JB-17 | Happy    | A server in the background returns once a line matches until, going on | P0 |
 // | JB-18 | Edge     | One that dies before returns at once with its exit, not told again later | P0 |
+// | JB-19 | Happy    | A command past its timeout is told as timed out, not as killed           | P0 |
 // | JB-12 | Happy    | Reading output and help never ask; running and killing do          | P0       |
 // | JB-08 | Edge     | A log keeps its first and last bytes and says how much it dropped    | P0       |
 // | JB-09 | Edge     | Each conversation numbers and sees its own jobs, also after a restart | P0      |
@@ -373,6 +374,22 @@ func TestJobs(t *testing.T) {
 
 		if !strings.Contains(output, "failed with exit 3") || !strings.Contains(output, "port in use") || len(jobs.TakeEnded()) != 0 {
 			t.Errorf("output = %q", output)
+		}
+	})
+
+	t.Run("JB-19 a command past its timeout is told as timed out, not as killed", func(t *testing.T) {
+		jobs := NewJobs(t.TempDir())
+		jobs.SetConversation("c1")
+		t.Cleanup(jobs.Close)
+		env := Env{WorkDir: t.TempDir(), Jobs: jobs}
+
+		status, _, err := jobs.Run(context.Background(), env, "sleep 5", time.Second)
+
+		if err == nil || !strings.Contains(err.Error(), "timed out") || status.State != JobKilled {
+			t.Fatalf("status = %+v err = %v", status, err)
+		}
+		if describe := status.Describe(); !strings.Contains(describe, "timed out after 1s") {
+			t.Errorf("describe = %q", describe)
 		}
 	})
 }

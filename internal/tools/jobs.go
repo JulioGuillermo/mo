@@ -86,17 +86,20 @@ type job struct {
 
 // JobStatus is what is known of a job. Conversation is the one it ran in.
 type JobStatus struct {
-	ID           int       `json:"id"`
-	Command      string    `json:"command"`
-	State        string    `json:"state"`
-	ExitCode     int       `json:"exit_code"`
-	Started      time.Time `json:"started"`
-	Ended        time.Time `json:"ended,omitzero"`
-	Foreground   bool      `json:"foreground,omitempty"`
-	Bytes        int64     `json:"bytes"`
-	Pruned       bool      `json:"pruned,omitempty"`
-	Turn         int       `json:"turn,omitempty"`
-	Conversation string    `json:"-"`
+	ID         int       `json:"id"`
+	Command    string    `json:"command"`
+	State      string    `json:"state"`
+	ExitCode   int       `json:"exit_code"`
+	Started    time.Time `json:"started"`
+	Ended      time.Time `json:"ended,omitzero"`
+	Foreground bool      `json:"foreground,omitempty"`
+	Bytes      int64     `json:"bytes"`
+	Pruned     bool      `json:"pruned,omitempty"`
+	Turn       int       `json:"turn,omitempty"`
+	// Reason says why a killed job was killed, as a phrase for Describe;
+	// empty when the user killed it on purpose.
+	Reason       string `json:"reason,omitzero"`
+	Conversation string `json:"-"`
 }
 
 // NewJobs keeps the output of commands under root, the folder of the saved
@@ -402,8 +405,12 @@ func (j *Jobs) Run(ctx context.Context, env Env, command string, timeout time.Du
 		j.mu.Unlock()
 		return status, running.summary.String(), nil
 	case <-timer.C:
+		timedOut := fmt.Sprintf("timed out after %s", timeout)
+		j.mu.Lock()
+		running.status.Reason = timedOut
+		j.mu.Unlock()
 		j.stop(running)
-		return running.status, running.summary.String(), fmt.Errorf("timed out after %s", timeout)
+		return running.status, running.summary.String(), errors.New(timedOut)
 	case <-ctx.Done():
 		j.stop(running)
 		return running.status, running.summary.String(), ctx.Err()
@@ -837,6 +844,9 @@ func (s JobStatus) Describe() string {
 	case JobDone:
 		return fmt.Sprintf("job %d done after %s: %s", s.ID, s.Ended.Sub(s.Started).Round(time.Second), s.Command)
 	case JobKilled:
+		if s.Reason != "" {
+			return fmt.Sprintf("job %d %s: %s", s.ID, s.Reason, s.Command)
+		}
 		return fmt.Sprintf("job %d killed: %s", s.ID, s.Command)
 	case JobLost:
 		return fmt.Sprintf("job %d stopped when mo exited: %s", s.ID, s.Command)
