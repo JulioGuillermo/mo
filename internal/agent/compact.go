@@ -153,7 +153,7 @@ func (a *Agent) compact(ctx context.Context, hooks Hooks, instruction string, mi
 	a.historyAtUsage = 0
 	a.sizeAfterCompaction = a.ContextUsed()
 	if hooks.OnContextCut != nil {
-		hooks.OnContextCut(whole)
+		hooks.OnContextCut(ContextCut{Before: whole, Removed: cut, AllGone: kept == nil})
 	}
 	a.tellTodos()
 	if hooks.OnCompact != nil {

@@ -147,6 +147,16 @@ type Agent struct {
 	stop         stopRequest
 }
 
+// ContextCut is a cut of the history down to make room, by a summary or by
+// dropping the oldest turns: Before is the history as it was, whole; Removed
+// is how many messages went from its start; AllGone says none was kept and
+// the summary took its whole place.
+type ContextCut struct {
+	Before  []llm.Message
+	Removed int
+	AllGone bool
+}
+
 // Hooks lets the caller follow a run. Every field is optional. Without
 // Approve, every call that needs confirmation is denied.
 type Hooks struct {
@@ -168,10 +178,11 @@ type Hooks struct {
 	// of results, to save as the turn goes.
 	OnStep    func(history []llm.Message)
 	OnLoopCut func(repeated string)
-	// OnContextCut gives the history as it was, whole, when it is cut down to
-	// make room, by a summary or by dropping the oldest turns, so the caller
-	// can keep it: it is gone from the agent's own.
-	OnContextCut func(before []llm.Message)
+	// OnContextCut gives the cut of the history when it is cut down to make
+	// room, by a summary or by dropping the oldest turns, so the caller can
+	// keep what was there and reposition what the cut moved: it is gone from
+	// the agent's own.
+	OnContextCut func(cut ContextCut)
 	// OnWarning is a notice that must stand out, as a model the provider no
 	// longer offers; without it OnNotice says it.
 	OnWarning func(text string)

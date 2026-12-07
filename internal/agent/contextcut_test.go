@@ -2,8 +2,8 @@ package agent
 
 // Test Traceability Table
 // | ID    | Category | Description                                                              | Priority |
-// | CC-01 | Happy    | A compaction gives the whole history as it was, then the one it left     | P0       |
-// | CC-02 | Happy    | Dropping the oldest turns gives the whole history as it was              | P0       |
+// | CC-01 | Happy    | A compaction gives the whole history as it was, how much went, then the one it left | P0       |
+// | CC-02 | Happy    | Dropping the oldest turns gives the whole history as it was and how much went | P0       |
 // | CC-03 | Edge     | A compaction that fails, or a drop that drops nothing, gives nothing     | P0       |
 // | CC-04 | Edge     | What the hook was given is a copy: the agent's own changes do not reach it | P1     |
 
@@ -23,15 +23,16 @@ func TestContextCut(t *testing.T) {
 		agent.History = append(longHistory(), llm.Message{Role: llm.RoleUser, Text: "small last turn"}, llm.Message{Role: llm.RoleAssistant, Text: "done"})
 		var order []string
 		var whole []llm.Message
+		var cut ContextCut
 		var after []llm.Message
 
 		err := agent.CompactWith(ctx, Hooks{
-			OnContextCut: func(before []llm.Message) { order, whole = append(order, "cut"), before },
+			OnContextCut: func(got ContextCut) { order, whole, cut = append(order, "cut"), got.Before, got },
 			OnCompact:    func(int, int) { order = append(order, "compact") },
 			OnStep:       func(history []llm.Message) { order = append(order, "step"); after = history },
 		}, "")
 
-		if err != nil || len(whole) != 6 || whole[0].Text != "fix the build" || whole[5].Text != "done" {
+		if err != nil || len(whole) != 6 || whole[0].Text != "fix the build" || whole[5].Text != "done" || cut.Removed != 6 || !cut.AllGone {
 			t.Fatalf("err = %v whole = %+v", err, whole)
 		}
 		if len(order) != 3 || order[0] != "cut" || order[1] != "compact" || order[2] != "step" || len(after) != 1 {
@@ -45,11 +46,12 @@ func TestContextCut(t *testing.T) {
 			agent.History = append(agent.History, turn(prompt, 1200)...)
 		}
 		var whole []llm.Message
+		var cut ContextCut
 		steps := 0
 
-		agent.dropOldest(Hooks{OnContextCut: func(before []llm.Message) { whole = before }, OnStep: func([]llm.Message) { steps++ }})
+		agent.dropOldest(Hooks{OnContextCut: func(got ContextCut) { whole, cut = got.Before, got }, OnStep: func([]llm.Message) { steps++ }})
 
-		if len(whole) != 16 || whole[0].Text != "one" || len(agent.History) >= 16 || steps != 1 {
+		if len(whole) != 16 || whole[0].Text != "one" || len(agent.History) >= 16 || steps != 1 || cut.Removed != 16-len(agent.History) || cut.AllGone {
 			t.Errorf("whole = %d messages, history = %d, steps = %d", len(whole), len(agent.History), steps)
 		}
 	})
@@ -58,7 +60,7 @@ func TestContextCut(t *testing.T) {
 		agent := newAgent(t, &scriptedProvider{replies: []llm.Message{{Role: llm.RoleAssistant, Text: "  "}}})
 		agent.History = longHistory()
 		given := 0
-		hooks := Hooks{OnContextCut: func([]llm.Message) { given++ }}
+		hooks := Hooks{OnContextCut: func(ContextCut) { given++ }}
 
 		err := agent.Compact(ctx, hooks)
 		only := droppingAgent(t, &scriptedProvider{})
@@ -75,7 +77,7 @@ func TestContextCut(t *testing.T) {
 		agent.History = longHistory()
 		var whole []llm.Message
 
-		_ = agent.CompactWith(ctx, Hooks{OnContextCut: func(before []llm.Message) { whole = before }}, "")
+		_ = agent.CompactWith(ctx, Hooks{OnContextCut: func(got ContextCut) { whole = got.Before }}, "")
 		agent.History[0].Text = "changed"
 
 		if len(whole) != 4 || whole[0].Text != "fix the build" {

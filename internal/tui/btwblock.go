@@ -132,6 +132,18 @@ func (m *model) keepAsidesBefore(count int) {
 	asides.Restore(kept)
 }
 
+// cutAsides repositions the asides after the history was cut down to make
+// room: removed messages went from its start, allGone when none was kept and
+// a summary took its whole place. The ones the cut took lose their place;
+// the conversation stops drawing them and btw_log still reads them.
+func (m *model) cutAsides(removed int, allGone bool) {
+	asides := m.session.Agent.Tools.Asides()
+	if asides == nil {
+		return
+	}
+	asides.AfterCut(removed, allGone)
+}
+
 // btwBody is the answer drawn as an answer of the model, or while none
 // came yet the end of what it reasons.
 func (p *printer) btwBody(answer *btwAnswer) []string {

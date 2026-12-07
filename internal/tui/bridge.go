@@ -24,8 +24,8 @@ type runDoneMsg struct{ err error }
 type queuedReadMsg int
 
 // contextCutMsg is the history as it was before the agent cut it down to
-// make room, to keep as a conversation of its own.
-type contextCutMsg []llm.Message
+// make room, to keep as a conversation of its own, and how much of it went.
+type contextCutMsg agent.ContextCut
 
 // modelMsg says the server now serves another model or has another context
 // window than the agent went on with.
@@ -148,8 +148,8 @@ func (b *bridge) hooks() agent.Hooks {
 			b.program.Send(streamEndMsg{})
 			b.print(b.printer.Note("loop: reply cut and left out, it kept repeating " + agent.Quote(repeated)))
 		},
-		OnContextCut: func(before []llm.Message) {
-			b.program.Send(contextCutMsg(before))
+		OnContextCut: func(cut agent.ContextCut) {
+			b.program.Send(contextCutMsg(cut))
 		},
 		OnCompact: func(before, after int) {
 			b.program.Send(usageMsg(llm.Usage{InputTokens: after}))
@@ -190,7 +190,7 @@ func (b *bridge) flushingFirst(hooks agent.Hooks) agent.Hooks {
 	hooks.OnUsage = func(usage llm.Usage) { first(func() { onUsage(usage) })() }
 	hooks.OnNotice = func(text string) { first(func() { onNotice(text) })() }
 	if onCut := hooks.OnContextCut; onCut != nil {
-		hooks.OnContextCut = func(before []llm.Message) { first(func() { onCut(before) })() }
+		hooks.OnContextCut = func(cut agent.ContextCut) { first(func() { onCut(cut) })() }
 	}
 	if onWarning := hooks.OnWarning; onWarning != nil {
 		hooks.OnWarning = func(text string) { first(func() { onWarning(text) })() }

@@ -170,16 +170,19 @@ func derivedFrom(title string) bool {
 // contextCut keeps the conversation as it was when the agent cut its history
 // down to make room, summed up or dropped, and goes on in a conversation of its
 // own that names it as its parent, titled compact: and the old title: what was
-// said before is not lost, and /resume goes back to it.
-func (m model) contextCut(before contextCutMsg) (tea.Model, tea.Cmd) {
+// said before is not lost, and /resume goes back to it. The asides are
+// repositioned once the conversation as it was is kept: those the cut took
+// lose their place and stop being drawn, the others shift by the cut.
+func (m model) contextCut(cut contextCutMsg) (tea.Model, tea.Cmd) {
 	m.ensureThread()
-	record, kept := m.conversationRecord(before)
+	record, kept := m.conversationRecord(cut.Before)
 	var save tea.Cmd
 	if kept {
 		m.saves++
 		number := m.saves
 		save = func() tea.Msg { return savedMsg{err: saveInOrder(number, record)} }
 	}
+	m.cutAsides(cut.Removed, cut.AllGone)
 	m.thread = conversation{parent: m.thread.id, title: derivedTitle(compactPrefix, m.thread.title)}
 	m.ensureThread()
 	// What the last step left is the history as it was: the next step, which

@@ -36,7 +36,7 @@ func (a *Agent) dropOldest(hooks Hooks) {
 	a.sizeAfterCompaction = a.ContextUsed()
 	if dropped > 0 {
 		if hooks.OnContextCut != nil {
-			hooks.OnContextCut(whole)
+			hooks.OnContextCut(ContextCut{Before: whole, Removed: dropped})
 		}
 		a.step(hooks)
 	}
