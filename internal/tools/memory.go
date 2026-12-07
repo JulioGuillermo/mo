@@ -112,6 +112,13 @@ func runMemory(_ context.Context, env Env, raw json.RawMessage) (string, error) 
 		if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
 			return "", err
 		}
+		scope := args.Scope
+		if scope == "" {
+			scope = memoryScopeProject
+		}
+		if warns := indexWriteWarnings(env, scope, args.Name, front.Summary); len(warns) > 0 {
+			return "saved — " + strings.Join(warns, "; "), nil
+		}
 		return "saved", nil
 	case "delete":
 		if err := os.Remove(path); err != nil {

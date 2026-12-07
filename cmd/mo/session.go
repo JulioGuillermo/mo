@@ -150,6 +150,8 @@ func buildSession(ctx context.Context, workDir string, cfg config.Config, choice
 	// Checked when the config was read.
 	readMaxSize, _ := config.ParseSize(cfg.Tools.ReadMaxSize)
 	env := toolEnv(workDir, cfg.Memory.Dir)
+	env.MemoryIndexOn = *cfg.Memory.Index
+	env.MemoryIndex = cfg.Memory.IndexOpts()
 	env.Jobs = loaded.jobs
 	env.Titles = loaded.titles
 	env.Asides = loaded.asides

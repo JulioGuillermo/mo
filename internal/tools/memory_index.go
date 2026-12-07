@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // IndexOpts are the limits and the order of the injected memo index.
@@ -45,6 +46,42 @@ func MemoryIndex(env Env, opts IndexOpts) string {
 		lines = append(lines, fmt.Sprintf("…%d more memos not shown; merge memos or raise priority to fit", hidden))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// indexWriteWarnings are the cautions a just-saved memo owes the model:
+// a summary the index will cut, and a memo the index will not show. Nil
+// when the index is off, a cap is unlimited, or the memo fits.
+func indexWriteWarnings(env Env, scope, name, summary string) []string {
+	if !env.MemoryIndexOn || summary == "" {
+		return nil
+	}
+	var warns []string
+	opts := env.MemoryIndex
+	if opts.MaxChars > 0 {
+		if chars := utf8.RuneCountInString(summary); chars > opts.MaxChars {
+			warns = append(warns, fmt.Sprintf("summary is %d chars, over the %d-char index limit; it will be cut, shorten it if the meaning matters", chars, opts.MaxChars))
+		}
+	}
+	if opts.MaxItems > 0 && missesTopIndex(env, scope, name) {
+		warns = append(warns, fmt.Sprintf("outside the top %d of the index; merge memos or raise its priority to get it in", opts.MaxItems))
+	}
+	return warns
+}
+
+// missesTopIndex says whether the memo sits outside the top items of the
+// index the builder would make from what is on disk now.
+func missesTopIndex(env Env, scope, name string) bool {
+	memos := indexMemos(env)
+	if len(memos) <= env.MemoryIndex.MaxItems {
+		return false
+	}
+	sortIndexMemos(memos, env.MemoryIndex.Sort)
+	for _, memo := range memos[:env.MemoryIndex.MaxItems] {
+		if memo.scope == scope && memo.name == name {
+			return false
+		}
+	}
+	return true
 }
 
 // indexMemo is one memo the index can show.

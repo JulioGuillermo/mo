@@ -81,6 +81,11 @@ type Env struct {
 	WorkDir        string
 	ProtectedPaths []string
 	MemoryDir      string
+	// MemoryIndexOn tells whether the memo index is injected; MemoryIndex
+	// its caps and order. The memory tool's write warns when a memo
+	// oversteps them.
+	MemoryIndexOn bool
+	MemoryIndex   IndexOpts
 	// Jobs runs bash commands in the background; without it they cannot.
 	Jobs *Jobs
 	// Recall searches memories and past conversations.

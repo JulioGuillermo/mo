@@ -16,6 +16,9 @@ package tools
 // | ME-12 | Happy    | a rewrite replaces summary and priority, keeps created            | P1       |
 // | ME-13 | Edge     | a summary over one line is refused                                | P2       |
 // | ME-14 | Edge     | frontmatter parsing: no block, unclosed block, unknown keys       | P2       |
+// | ME-15 | Edge     | an over-length summary warns that the index will cut it           | P2       |
+// | ME-16 | Edge     | a memo missing the top warns and says how to get it in            | P2       |
+// | ME-17 | Happy    | a fitting memo, an off index and unlimited caps stay silent       | P2       |
 
 import (
 	"context"
@@ -166,6 +169,59 @@ func TestMemory(t *testing.T) {
 		env := memoryEnv(t)
 		if _, err := memory(t, env, map[string]any{"action": "write", "name": "x", "content": "y", "summary": "first\nsecond"}); err == nil {
 			t.Error("a multiline summary was accepted")
+		}
+	})
+
+	t.Run("ME-15 an over-length summary warns that the index will cut it", func(t *testing.T) {
+		env := memoryEnv(t)
+		env.MemoryIndexOn = true
+		env.MemoryIndex = IndexOpts{MaxChars: 10, Sort: "priority"}
+
+		got, err := memory(t, env, map[string]any{"action": "write", "name": "x", "content": "y", "summary": strings.Repeat("s", 20)})
+		want := "saved — summary is 20 chars, over the 10-char index limit; it will be cut, shorten it if the meaning matters"
+		if err != nil || got != want {
+			t.Errorf("got = %q err = %v", got, err)
+		}
+		content, _ := memory(t, env, map[string]any{"action": "read", "name": "x"})
+		if front, _ := parseMemoFront(content); front.Summary != strings.Repeat("s", 20) {
+			t.Errorf("the file keeps the whole summary: %+v", front)
+		}
+	})
+
+	t.Run("ME-16 a memo missing the top warns and says how to get it in", func(t *testing.T) {
+		env := memoryEnv(t)
+		env.MemoryIndexOn = true
+		env.MemoryIndex = IndexOpts{MaxItems: 1, Sort: "priority"}
+
+		memory(t, env, map[string]any{"action": "write", "name": "high", "content": "y", "summary": "important", "priority": 5})
+		got, err := memory(t, env, map[string]any{"action": "write", "name": "low", "content": "y", "summary": "later", "priority": 0})
+		want := "saved — outside the top 1 of the index; merge memos or raise its priority to get it in"
+		if err != nil || got != want {
+			t.Errorf("got = %q err = %v", got, err)
+		}
+		if content, _ := memory(t, env, map[string]any{"action": "read", "name": "low"}); !strings.Contains(content, "later") {
+			t.Errorf("the file is saved anyway: %q", content)
+		}
+	})
+
+	t.Run("ME-17 a fitting memo, an off index and unlimited caps stay silent", func(t *testing.T) {
+		env := memoryEnv(t)
+		env.MemoryIndexOn = true
+		env.MemoryIndex = IndexOpts{MaxItems: 2, MaxChars: 5, Sort: "priority"}
+		if got, _ := memory(t, env, map[string]any{"action": "write", "name": "x", "content": "y", "summary": "first"}); got != "saved" {
+			t.Errorf("a memo that fits warns: %q", got)
+		}
+
+		off := memoryEnv(t)
+		off.MemoryIndex = env.MemoryIndex
+		if got, _ := memory(t, off, map[string]any{"action": "write", "name": "x", "content": "y", "summary": "first"}); got != "saved" {
+			t.Errorf("an off index warns: %q", got)
+		}
+
+		free := memoryEnv(t)
+		free.MemoryIndexOn = true
+		if got, _ := memory(t, free, map[string]any{"action": "write", "name": "x", "content": "y", "summary": strings.Repeat("s", 20)}); got != "saved" {
+			t.Errorf("unlimited caps warn: %q", got)
 		}
 	})
 }
