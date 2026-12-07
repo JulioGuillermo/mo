@@ -76,6 +76,11 @@ type Agent struct {
 	// model with the conversation, as the history alone may lose it; none,
 	// which is also the zero value, never does.
 	TodoInject TodoInject
+	// MemoryIndexOpts are the caps and the order of the memo index; when
+	// IndexOnCompact is set, the index goes back into the history after a
+	// compaction, where memos written mid-session first show up.
+	MemoryIndexOpts tools.IndexOpts
+	IndexOnCompact  bool
 
 	Loop LoopGuard
 	// inReply is the reply being written with the calls it ran so far and

@@ -318,6 +318,15 @@ func (r *Registry) WorkDir() string {
 	return r.env.WorkDir
 }
 
+// MemoryIndex is the index of memo summaries, built fresh from the memos
+// on disk; empty when no memo has a summary.
+func (r *Registry) MemoryIndex(opts IndexOpts) string {
+	if r == nil {
+		return ""
+	}
+	return MemoryIndex(r.env, opts)
+}
+
 func (r *Registry) Summary(call llm.ToolCall) string {
 	tool, ok := r.find(call.Name)
 	if !ok || tool.Summary == nil {

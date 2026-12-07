@@ -156,11 +156,28 @@ func (a *Agent) compact(ctx context.Context, hooks Hooks, instruction string, mi
 		hooks.OnContextCut(ContextCut{Before: whole, Removed: cut, AllGone: kept == nil})
 	}
 	a.tellTodos()
+	a.tellIndex()
 	if hooks.OnCompact != nil {
 		hooks.OnCompact(before, a.sizeAfterCompaction)
 	}
 	a.step(hooks)
 	return nil
+}
+
+// tellIndex puts the memo index into the history as a note after a
+// compaction, when the settings inject it: the summary that replaced the
+// history leaves out the memos written mid-session, and this is where
+// they show up.
+func (a *Agent) tellIndex() {
+	if !a.IndexOnCompact {
+		return
+	}
+	index := a.Tools.MemoryIndex(a.MemoryIndexOpts)
+	if index == "" {
+		return
+	}
+	a.Tell(index)
+	a.tellNotes()
 }
 
 // summarize sends the history as a plain-text transcript, without tools, so

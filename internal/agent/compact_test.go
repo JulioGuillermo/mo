@@ -19,10 +19,15 @@ package agent
 // | CP-15 | Happy    | An instruction goes under the summary prompt, which stays as it is; without one nothing is added | P0 |
 // | CP-16 | Happy    | /compact between turns sums everything up, the last turn too, and leaves only the summary | P0 |
 // | CP-17 | Happy    | Estimates take the bytes a token takes from the provider's last count; a count out of range is not taken | P0 |
+// | CP-18 | Happy    | With the index on it goes back into the history after a compaction      | P0       |
+// | CP-19 | Happy    | With the index off compaction sends none of it                          | P1       |
+// | CP-20 | Edge     | No memo with a summary sends no index                                   | P2       |
 // | CP-90 | Happy    | Compacting says so while the summary is asked, and stops saying it after | P1    |
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -362,4 +367,97 @@ func allBuiltins() []string {
 		names = append(names, spec.Name)
 	}
 	return names
+}
+
+// indexAgent is an agent whose memory directory holds the memos named, in
+// the global scope.
+func indexAgent(t *testing.T, provider llm.Provider, memos map[string]string) *Agent {
+	t.Helper()
+	env := tools.Env{WorkDir: t.TempDir(), MemoryDir: t.TempDir()}
+	global := filepath.Join(env.MemoryDir, "global")
+	if err := os.MkdirAll(global, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, memo := range memos {
+		if err := os.WriteFile(filepath.Join(global, name+".md"), []byte(memo), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &Agent{Provider: provider, Tools: tools.NewRegistry(env, tools.Options{MaxOutput: 1000})}
+}
+
+func TestMemoIndexCompact(t *testing.T) {
+	const ships = "---\nsummary: the release ships in march\npriority: 5\n---\n\nThe release moved to march.\n"
+
+	t.Run("CP-18 with the index on it goes back into the history after a compaction", func(t *testing.T) {
+		provider := &scriptedProvider{replies: []llm.Message{
+			{Role: llm.RoleAssistant, Text: "- build fixed in a.txt"},
+			{Role: llm.RoleAssistant, Text: "tests pass"},
+		}}
+		agent := indexAgent(t, provider, map[string]string{"ships": ships})
+		agent.IndexOnCompact = true
+		agent.Window, agent.CompactAt = 1000, 0.75
+		agent.History = longHistory()
+		agent.LastUsage = llm.Usage{InputTokens: 800}
+		agent.historyAtUsage = len(agent.History)
+
+		if err := agent.Run(context.Background(), "now run the tests", Hooks{}); err != nil {
+			t.Fatal(err)
+		}
+
+		if !strings.Contains(messagesText(provider.requests[1].Messages), "global/ships: the release ships in march") {
+			t.Errorf("index missing after compaction: %+v", provider.requests[1].Messages)
+		}
+	})
+
+	t.Run("CP-19 with the index off compaction sends none of it", func(t *testing.T) {
+		provider := &scriptedProvider{replies: []llm.Message{
+			{Role: llm.RoleAssistant, Text: "- build fixed in a.txt"},
+			{Role: llm.RoleAssistant, Text: "tests pass"},
+		}}
+		agent := indexAgent(t, provider, map[string]string{"ships": ships})
+		agent.Window, agent.CompactAt = 1000, 0.75
+		agent.History = longHistory()
+		agent.LastUsage = llm.Usage{InputTokens: 800}
+		agent.historyAtUsage = len(agent.History)
+
+		if err := agent.Run(context.Background(), "now run the tests", Hooks{}); err != nil {
+			t.Fatal(err)
+		}
+
+		for _, request := range provider.requests {
+			if strings.Contains(messagesText(request.Messages), "Index of memo summaries") {
+				t.Errorf("sent with the index off: %+v", request.Messages)
+			}
+		}
+	})
+
+	t.Run("CP-20 no memo with a summary sends no index", func(t *testing.T) {
+		provider := &scriptedProvider{replies: []llm.Message{
+			{Role: llm.RoleAssistant, Text: "- build fixed in a.txt"},
+			{Role: llm.RoleAssistant, Text: "tests pass"},
+		}}
+		agent := indexAgent(t, provider, map[string]string{"plain": "no frontmatter here"})
+		agent.IndexOnCompact = true
+		agent.Window, agent.CompactAt = 1000, 0.75
+		agent.History = longHistory()
+		agent.LastUsage = llm.Usage{InputTokens: 800}
+		agent.historyAtUsage = len(agent.History)
+
+		if err := agent.Run(context.Background(), "now run the tests", Hooks{}); err != nil {
+			t.Fatal(err)
+		}
+
+		if strings.Contains(messagesText(provider.requests[1].Messages), "Index of memo summaries") {
+			t.Errorf("index sent with no summaries: %+v", provider.requests[1].Messages)
+		}
+	})
+}
+
+func messagesText(messages []llm.Message) string {
+	var texts []string
+	for _, message := range messages {
+		texts = append(texts, message.Text)
+	}
+	return strings.Join(texts, "\n")
 }
