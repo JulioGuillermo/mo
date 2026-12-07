@@ -101,9 +101,27 @@ func Logout(provider string) error {
 	return err
 }
 
+// fileStamp is what of a token file says whether it changed: when it was
+// last written and how long it is.
+type fileStamp struct {
+	modified time.Time
+	size     int64
+}
+
+// statTokenFile is the stamp of a provider's token file, empty when there
+// is no file.
+func statTokenFile(provider string) fileStamp {
+	info, err := os.Stat(tokenPath(provider))
+	if err != nil {
+		return fileStamp{}
+	}
+	return fileStamp{modified: info.ModTime(), size: info.Size()}
+}
+
 // Source gives a provider's token at each request: the one kept while it
-// is valid, renewed and kept again when it expires; client credentials
-// get a new one without the user.
+// is valid and the file it came from has not changed under it, renewed and
+// kept again when it expires; client credentials get a new one without the
+// user.
 type Source struct {
 	provider string
 	// login is the command that signs in again, told when it is needed.
@@ -112,6 +130,9 @@ type Source struct {
 	headers  map[string]string
 	mu       sync.Mutex
 	token    *oauth2.Token
+	// kept is the stamp of the token file when the token was loaded from
+	// or saved to it; a different one means the disk holds a newer token.
+	kept fileStamp
 
 	exchangeMu     sync.Mutex
 	exchanged      string
@@ -139,7 +160,32 @@ type TokenSink interface {
 func (s *Source) SetToken(token *oauth2.Token) {
 	s.mu.Lock()
 	s.token = token
+	s.kept = statTokenFile(s.provider)
 	s.mu.Unlock()
+	s.forgetExchange()
+}
+
+// fileChanged tells whether the token file changed since the kept token
+// was loaded from or saved to it: another mo signed in or renewed, or the
+// user logged out.
+func (s *Source) fileChanged() bool {
+	stamp := statTokenFile(s.provider)
+	return stamp.size != s.kept.size || !stamp.modified.Equal(s.kept.modified)
+}
+
+// adoptFromDisk takes the token the file holds now, and forgets the kept
+// one when the file is gone, as a logout does.
+func (s *Source) adoptFromDisk() {
+	stored, err := Load(s.provider)
+	if err != nil {
+		s.token, s.kept = nil, fileStamp{}
+		return
+	}
+	s.token, s.kept = stored, statTokenFile(s.provider)
+}
+
+// forgetExchange drops the bearer asked with an older access token.
+func (s *Source) forgetExchange() {
 	s.exchangeMu.Lock()
 	s.exchanged, s.exchangedUntil = "", time.Time{}
 	s.exchangeMu.Unlock()
@@ -158,6 +204,12 @@ func (s *Source) Token(ctx context.Context) (string, error) {
 func (s *Source) accessToken(ctx context.Context) (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.token.Valid() && s.fileChanged() {
+		// The file changed under the kept token: another mo signed in or
+		// renewed, or the user logged out. Take what is on disk now.
+		s.adoptFromDisk()
+		s.forgetExchange()
+	}
 	if s.token.Valid() {
 		return s.token.AccessToken, nil
 	}
@@ -172,7 +224,7 @@ func (s *Source) accessToken(ctx context.Context) (string, error) {
 		return token.AccessToken, nil
 	}
 	if stored, err := Load(s.provider); err == nil {
-		s.token = stored
+		s.token, s.kept = stored, statTokenFile(s.provider)
 	}
 	switch {
 	case s.token == nil:
@@ -193,6 +245,7 @@ func (s *Source) accessToken(ctx context.Context) (string, error) {
 	if err := Save(s.provider, renewed); err != nil {
 		return "", err
 	}
+	s.kept = statTokenFile(s.provider)
 	return renewed.AccessToken, nil
 }
 

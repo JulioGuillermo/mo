@@ -278,4 +278,34 @@ func TestLogin(t *testing.T) {
 			t.Errorf("asked with %q", seen.Get("Authorization"))
 		}
 	})
+
+	t.Run("AU-12 a token kept by another mo is adopted at the next request", func(t *testing.T) {
+		t.Setenv("XDG_DATA_HOME", t.TempDir())
+		_ = Save("corp", &oauth2.Token{AccessToken: "mine", Expiry: time.Now().Add(time.Hour)})
+		source := NewSource("corp", config.OAuth{Flow: config.OAuthDevice})
+
+		before, _ := source.Token(context.Background())
+		_ = Save("corp", &oauth2.Token{AccessToken: "theirs", Expiry: time.Now().Add(2 * time.Hour)})
+		after, _ := source.Token(context.Background())
+
+		if before != "mine" || after != "theirs" {
+			t.Errorf("tokens %q %q", before, after)
+		}
+	})
+
+	t.Run("AU-13 a logout elsewhere makes the provider say to /login again", func(t *testing.T) {
+		t.Setenv("XDG_DATA_HOME", t.TempDir())
+		_ = Save("corp", &oauth2.Token{AccessToken: "mine", Expiry: time.Now().Add(time.Hour)})
+		source := NewSource("corp", config.OAuth{Flow: config.OAuthDevice})
+
+		if _, err := source.Token(context.Background()); err != nil {
+			t.Fatalf("first token: %v", err)
+		}
+		_ = Logout("corp")
+		_, err := source.Token(context.Background())
+
+		if !errors.Is(err, ErrNeedsLogin) || !strings.Contains(err.Error(), "/login corp") {
+			t.Errorf("err %v", err)
+		}
+	})
 }
