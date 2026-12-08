@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +24,7 @@ const (
 var memoryNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 var memoryHelp = []helpTopic{
-	{"list", "the notes of this project and the global ones, each with its summary, the first line."},
+	{"list", "the memos, each with its summary, the first line; scope: empty or all for this project and the global, project or global for one, projects for every project with its memo count, a project slug for its memos."},
 	{"read", "name: a note, or scope/name as the index shows, or an id search gave: m:name a note, c:id a past conversation's turns, c:id#3 one turn whole."},
 	{"write", "name (lowercase letters, digits, - and _), content: save a note; scope: project (default) or global, for every project. summary: optional one line for the injected index, reserved for what matters in every session — without it the memo stays out of the index. priority: optional rank for the index order, higher first."},
 	{"delete", "name, scope: delete a note."},
@@ -38,7 +39,7 @@ func memoryTool() Tool {
 "action":{"type":"string","enum":["list","read","write","delete","search","help"]},
 "name":{"type":"string"},"content":{"type":"string"},"query":{"type":"string"},
 "summary":{"type":"string"},"priority":{"type":"integer"},
-"scope":{"type":"string","enum":["project","global","all"]},"kind":{"type":"string","enum":["notes","conversations"]},
+"scope":{"type":"string"},"kind":{"type":"string","enum":["notes","conversations"]},
 "count":{"type":"integer"},"topic":{"type":"string"}},"required":["action"]}`),
 		Run:  runMemory,
 		View: true,
@@ -78,7 +79,7 @@ func runMemory(_ context.Context, env Env, raw json.RawMessage) (string, error) 
 		return "", errors.New("memory is not configured")
 	}
 	if args.Action == "list" {
-		return memoryList(env), nil
+		return memoryList(env, args.Scope)
 	}
 	if args.Action == "read" && strings.Contains(args.Name, ":") {
 		if env.Recall == nil {
@@ -162,12 +163,84 @@ func projectSlug(workDir string) string {
 	return fmt.Sprintf("%s-%x", filepath.Base(clean), hash[:projectHashBytes])
 }
 
-func memoryList(env Env) string {
-	entries := memoryEntries(env)
-	if len(entries) == 0 {
+func memoryList(env Env, scope string) (string, error) {
+	switch scope {
+	case "", scopeAll:
+		entries := memoryEntries(env)
+		if len(entries) == 0 {
+			return "no memories", nil
+		}
+		return strings.Join(entries, "\n"), nil
+	case memoryScopeProject:
+		return memoryListScope(env, memoryScopeProject, filepath.Join(env.MemoryDir, "projects", projectSlug(env.WorkDir))), nil
+	case memoryScopeGlobal:
+		return memoryListScope(env, memoryScopeGlobal, filepath.Join(env.MemoryDir, memoryScopeGlobal)), nil
+	case "projects":
+		return memoryListProjects(env), nil
+	}
+	// Any other scope names a project: list its memos by its slug. The
+	// project in progress lists as project, the form read and the index use.
+	if !slugPattern.MatchString(scope) || scope == "." || scope == ".." {
+		return "", fmt.Errorf("scope %q: use projects for the list of projects", scope)
+	}
+	label := scope
+	if scope == projectSlug(env.WorkDir) {
+		label = memoryScopeProject
+	}
+	dir := filepath.Join(env.MemoryDir, "projects", scope)
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		return "", fmt.Errorf("no project %q; list the projects with scope projects", scope)
+	}
+	return memoryListScope(env, label, dir), nil
+}
+
+// memoryListScope lists the memos of one folder as scope/name: summary, the
+// form read takes.
+func memoryListScope(env Env, scope, dir string) string {
+	var lines []string
+	for _, file := range memoFilesIn(dir, scope) {
+		lines = append(lines, fmt.Sprintf("%s/%s: %s", scope, file.name, memorySummary(file.path)))
+	}
+	if len(lines) == 0 {
 		return "no memories"
 	}
-	return strings.Join(entries, "\n")
+	return strings.Join(lines, "\n")
+}
+
+// memoryListProjects inventories the project folders: one slug per line,
+// with the memo count, most memos first.
+func memoryListProjects(env Env) string {
+	entries, _ := os.ReadDir(filepath.Join(env.MemoryDir, "projects"))
+	type project struct {
+		slug  string
+		memos int
+	}
+	var projects []project
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		dir := filepath.Join(env.MemoryDir, "projects", entry.Name())
+		projects = append(projects, project{entry.Name(), len(memoFilesIn(dir, entry.Name()))})
+	}
+	slices.SortStableFunc(projects, func(a, b project) int {
+		if a.memos != b.memos {
+			return b.memos - a.memos
+		}
+		return strings.Compare(a.slug, b.slug)
+	})
+	if len(projects) == 0 {
+		return "no projects"
+	}
+	var lines []string
+	for _, p := range projects {
+		word := "memos"
+		if p.memos == 1 {
+			word = "memo"
+		}
+		lines = append(lines, fmt.Sprintf("%s: %d %s", p.slug, p.memos, word))
+	}
+	return strings.Join(lines, "\n")
 }
 
 // memoFile is one memo on disk.
@@ -190,18 +263,25 @@ func memoFiles(env Env) []memoFile {
 		if err != nil {
 			continue
 		}
-		entries, _ := os.ReadDir(dir)
-		for _, entry := range entries {
-			name, isMemory := strings.CutSuffix(entry.Name(), ".md")
-			if !isMemory || !entry.Type().IsRegular() {
-				continue
-			}
-			info, err := entry.Info()
-			if err != nil {
-				continue
-			}
-			files = append(files, memoFile{scope: scope, name: name, path: filepath.Join(dir, entry.Name()), info: info})
+		files = append(files, memoFilesIn(dir, scope)...)
+	}
+	return files
+}
+
+// memoFilesIn are the memo files of one folder.
+func memoFilesIn(dir, scope string) []memoFile {
+	entries, _ := os.ReadDir(dir)
+	var files []memoFile
+	for _, entry := range entries {
+		name, isMemory := strings.CutSuffix(entry.Name(), ".md")
+		if !isMemory || !entry.Type().IsRegular() {
+			continue
 		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, memoFile{scope: scope, name: name, path: filepath.Join(dir, entry.Name()), info: info})
 	}
 	return files
 }
