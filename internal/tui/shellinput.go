@@ -39,7 +39,7 @@ func (m model) shellInputView(view string) string {
 	}
 	for _, token := range shellTokens(command) {
 		for range []rune(token.Value) {
-			styles = append(styles, colors.of(token.Type).on(background))
+			styles = append(styles, colors.of(shellLanguage, token.Type).on(background))
 		}
 	}
 	value := []rune(m.input.Value())

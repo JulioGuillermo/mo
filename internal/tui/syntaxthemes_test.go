@@ -35,6 +35,12 @@ func sgrOf(hex string) string {
 	return fmt.Sprintf("38;2;%d;%d;%d", value>>16&0xff, value>>8&0xff, value&0xff)
 }
 
+// bgOf is how a #rrggbb colour is written as the ground of text.
+func bgOf(hex string) string {
+	value, _ := strconv.ParseUint(hex[1:], 16, 32)
+	return fmt.Sprintf("48;2;%d;%d;%d", value>>16&0xff, value>>8&0xff, value&0xff)
+}
+
 func TestSyntaxThemes(t *testing.T) {
 	t.Run("ST-01 the themes are the ones the config accepts, mo's own first and the default", func(t *testing.T) {
 		var names []string
@@ -52,6 +58,9 @@ func TestSyntaxThemes(t *testing.T) {
 			for _, colors := range []syntaxColors{theme.dark, theme.light} {
 				fields := reflect.ValueOf(colors)
 				for i := range fields.NumField() {
+					if fields.Type().Field(i).Name == "markdown" {
+						continue // markdown's colours are the look of the screen's, not the theme of code's
+					}
 					if color := fields.Field(i).FieldByName("color").String(); !strings.HasPrefix(color, "#") || len(color) != 7 {
 						t.Errorf("%s %s = %q", theme.name, fields.Type().Field(i).Name, color)
 					}

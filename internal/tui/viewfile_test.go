@@ -6,6 +6,7 @@ package tui
 // | VF-02 | Happy    | /view on code opens it highlighted, numbered, for the user only          | P0       |
 // | VF-04 | Happy    | A file without an extension is highlighted as its #! line says             | P1       |
 // | VF-05 | Happy    | The cursor's line keeps its highlighting under the cursor's background     | P1       |
+// | VF-06 | Happy    | A markdown file keeps its symbols, styled as the rendered view does        | P1       |
 // | VF-03 | Edge     | A folder is browsed; a binary file or a picture are not opened as text             | P1       |
 
 import (
@@ -115,6 +116,43 @@ func TestViewFile(t *testing.T) {
 		reset := strings.LastIndex(cursor[:len(cursor)-len("\x1b[m")], "\x1b[m")
 		if reset >= 0 && !strings.HasPrefix(cursor[reset+len("\x1b[m"):], cursorBackground()) {
 			t.Errorf("the background should come back after each reset: %q", cursor)
+		}
+	})
+
+	t.Run("VF-06 a markdown file keeps its symbols, styled as the rendered view styles them", func(t *testing.T) {
+		usingSyntax(t, "mo")
+		usingUI(t, "coldwire", true)
+		m := viewModel(t)
+		_ = os.WriteFile(filepath.Join(m.session.WorkDir, "notes.md"), []byte("# Heading\n\nSome **bold** and *it* and `code` and ~~struck~~ and [text](http://x.com).\n\n## Sub\n"), 0o644)
+
+		opened, _ := m.runCommand("/view notes.md")
+		m = opened.(model)
+		if m.viewer == nil || m.viewer.language != "markdown" {
+			t.Fatalf("viewer = %+v", m.viewer)
+		}
+		screen := m.View().Content
+		plain := ansi.Strip(screen)
+		for _, mark := range []string{"# Heading", "**bold**", "*it*", "`code`", "~~struck~~", "[text](http://x.com)", "## Sub"} {
+			if !strings.Contains(plain, mark) {
+				t.Errorf("the symbols of %q should stay visible:\n%s", mark, plain)
+			}
+		}
+
+		look := ui(true)
+		text := sgrOf(currentSyntax().colors(true).text.color)
+		styled := map[string]string{
+			"the first heading on the accent": "1;" + sgrOf(look.onAccent) + ";" + bgOf(look.accent),
+			"the other headings bold":         "1;" + sgrOf(look.heading),
+			"bold words bold":                 "1;" + text,
+			"emph words italic":               "3;" + text,
+			"struck words crossed":            text + ";9",
+			"code on a ground of its own":     sgrOf(look.inlineCode) + ";" + bgOf(look.inlineCodeBack),
+			"link addresses underlined":       "4;" + sgrOf(look.cyan),
+		}
+		for what, sgr := range styled {
+			if !strings.Contains(screen, sgr) {
+				t.Errorf("%s: %q is not on the screen", what, sgr)
+			}
 		}
 	})
 }
