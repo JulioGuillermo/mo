@@ -309,7 +309,7 @@ func sliceRunes(text string, lo, hi int) string {
 }
 
 // renderSpan paints the runes from to of a line's pieces on a background.
-func renderSpan(row []codeToken, from, to int, background color.Color, colors syntaxColors, styles map[chroma.TokenType]lipgloss.Style) string {
+func renderSpan(row []codeToken, from, to int, background color.Color, colors syntaxColors, language string, styles map[chroma.TokenType]lipgloss.Style) string {
 	var out strings.Builder
 	position := 0
 	for _, token := range row {
@@ -324,7 +324,7 @@ func renderSpan(row []codeToken, from, to int, background color.Color, colors sy
 		piece := sliceRunes(token.text, max(from-position, 0), min(to-position, length))
 		style, found := styles[token.kind]
 		if !found {
-			style = colors.of(token.kind).on(background)
+			style = colors.of(language, token.kind).on(background)
 			styles[token.kind] = style
 		}
 		out.WriteString(style.Render(piece))
@@ -396,14 +396,14 @@ func (c *codeText) render(from, to int, background func(row int) color.Color, da
 			shade, styles = next, map[chroma.TokenType]lipgloss.Style{}
 		}
 		span := c.rows[row]
-		out = append(out, renderSpan(c.tokensOf(span.line), span.from, span.to, shade, colors, styles))
+		out = append(out, renderSpan(c.tokensOf(span.line), span.from, span.to, shade, colors, c.language, styles))
 	}
 	return out
 }
 
 // paint is the runes from to of one line, painted on a background.
 func (c *codeText) paint(line, from, to int, background color.Color, dark bool) string {
-	return renderSpan(c.tokensOf(line), from, to, background, syntaxPalette(dark), map[chroma.TokenType]lipgloss.Style{})
+	return renderSpan(c.tokensOf(line), from, to, background, syntaxPalette(dark), c.language, map[chroma.TokenType]lipgloss.Style{})
 }
 
 // lastLines is the last n lines of a text, found from its end, so a text of
@@ -490,12 +490,12 @@ func codeTail(text, language string, want, inner int, background color.Color, da
 	styles := map[chroma.TokenType]lipgloss.Style{}
 	var out []string
 	for _, row := range rows {
-		out = append(out, renderSpan(tokens[row.line-start], row.from, row.to, background, colors, styles))
+		out = append(out, renderSpan(tokens[row.line-start], row.from, row.to, background, colors, language, styles))
 	}
 	if len(partialSpans) > 0 {
 		alone := tokeniseLines(language, []string{partial})[0]
 		for _, span := range partialSpans {
-			out = append(out, renderSpan(alone, span[0], span[1], background, colors, styles))
+			out = append(out, renderSpan(alone, span[0], span[1], background, colors, language, styles))
 		}
 	}
 	return out

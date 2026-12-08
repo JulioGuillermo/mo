@@ -10,19 +10,25 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-// tone is how a kind of code looks: its colour, as #rrggbb, and its weight.
+// tone is how a kind of code looks: its colour, as #rrggbb, a ground of
+// its own when it has one, and its weight.
 type tone struct {
-	color                   string
-	bold, italic, underline bool
+	color, background                      string
+	bold, italic, underline, strikethrough bool
 }
 
 func (t tone) fg() color.Color {
 	return lipgloss.Color(t.color)
 }
 
-// on is the tone as a style on a background.
+// on is the tone as a style on a background, on the ground of its own when
+// it has one.
 func (t tone) on(background color.Color) lipgloss.Style {
-	return lipgloss.NewStyle().Background(background).Foreground(t.fg()).Bold(t.bold).Italic(t.italic).Underline(t.underline)
+	style := lipgloss.NewStyle().Background(background).Foreground(t.fg()).Bold(t.bold).Italic(t.italic).Underline(t.underline).Strikethrough(t.strikethrough)
+	if t.background != "" {
+		style = style.Background(col(t.background))
+	}
+	return style
 }
 
 // syntaxColors are the tones of code by what each piece is; program,
@@ -32,6 +38,69 @@ type syntaxColors struct {
 	text, keyword, builtin, str, comment, operator, punctuation, variable, number tone
 	function, typ, constant, attribute                                            tone
 	program, shortFlag, longFlag, path, mark                                      tone
+	// markdown are the tones of markdown's pieces, made from the look of the
+	// screen when the palette is; the themes leave it empty.
+	markdown markdownColors
+}
+
+// markdownColors are how the pieces of markdown look in a file's view, as
+// the rendered view shows them: the first heading on the accent when the
+// look has a heading colour, the rest and the words of links bold, strong
+// bold, emph italic, struck text crossed, code on a ground of its own and
+// link addresses underlined.
+type markdownColors struct {
+	title, heading, strong, emph, strike, code, linkText, link tone
+}
+
+// markdownTones are markdown's pieces in a look, dark or light, on the text
+// of a theme of code colours: a heading takes the look's heading colour
+// when it has one, else the theme's text's, the first the look's text on
+// its accent when the look has a heading, and code the look's inline
+// code's.
+func markdownTones(colors syntaxColors, dark bool) markdownColors {
+	look := ui(dark)
+	heading := look.heading
+	if heading == "" {
+		heading = colors.text.color
+	}
+	title := tone{color: heading, bold: true}
+	if look.heading != "" {
+		title = tone{color: look.onAccent, background: look.accent, bold: true}
+	}
+	return markdownColors{
+		title:    title,
+		heading:  tone{color: heading, bold: true},
+		strong:   tone{color: colors.text.color, bold: true},
+		emph:     tone{color: colors.text.color, italic: true},
+		strike:   tone{color: colors.text.color, strikethrough: true},
+		code:     tone{color: look.inlineCode, background: look.inlineCodeBack},
+		linkText: tone{color: heading, bold: true},
+		link:     tone{color: look.cyan, underline: true},
+	}
+}
+
+// of is the tone of a kind of markdown, when the kind is one markdown tells
+// apart.
+func (m markdownColors) of(kind chroma.TokenType) (tone, bool) {
+	switch kind {
+	case chroma.GenericHeading:
+		return m.title, true
+	case chroma.GenericSubheading:
+		return m.heading, true
+	case chroma.GenericStrong:
+		return m.strong, true
+	case chroma.GenericEmph:
+		return m.emph, true
+	case chroma.GenericDeleted:
+		return m.strike, true
+	case chroma.LiteralStringBacktick:
+		return m.code, true
+	case chroma.NameTag:
+		return m.linkText, true
+	case chroma.NameAttribute:
+		return m.link, true
+	}
+	return tone{}, false
 }
 
 // Kinds of the pieces of a shell command chroma has no name for.
@@ -43,10 +112,17 @@ const (
 )
 
 func syntaxPalette(dark bool) syntaxColors {
-	return currentSyntax().colors(dark)
+	colors := currentSyntax().colors(dark)
+	colors.markdown = markdownTones(colors, dark)
+	return colors
 }
 
-func (c syntaxColors) of(kind chroma.TokenType) tone {
+func (c syntaxColors) of(language string, kind chroma.TokenType) tone {
+	if language == "markdown" {
+		if piece, ok := c.markdown.of(kind); ok {
+			return piece
+		}
+	}
 	switch {
 	case kind == kindProgram:
 		return c.program
@@ -114,7 +190,7 @@ func highlightWith(colors syntaxColors, code, language string, width int, backgr
 	var line strings.Builder
 	used := 0
 	for _, token := range tokens {
-		style := colors.of(token.Type).on(background)
+		style := colors.of(language, token.Type).on(background)
 		var piece strings.Builder
 		flush := func() {
 			if piece.Len() > 0 {
