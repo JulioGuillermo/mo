@@ -20,6 +20,7 @@ package tools
 // | ME-16 | Edge     | a memo missing the top warns and says how to get it in            | P2       |
 // | ME-17 | Happy    | a fitting memo, an off index and unlimited caps stay silent       | P2       |
 // | ME-18 | Happy    | read accepts the index's scope/name form without the m: prefix    | P1       |
+// | ME-19 | Happy    | list scopes: project, global, projects and one project's memos    | P1       |
 
 import (
 	"context"
@@ -94,7 +95,7 @@ func TestMemory(t *testing.T) {
 		memory(t, env, map[string]any{"action": "write", "name": "lab", "content": "# Lab network\nIPs..."})
 		memory(t, env, map[string]any{"action": "write", "name": "me", "content": "Prefers Spanish", "scope": "global"})
 
-		index := memoryList(env)
+		index, _ := memoryList(env, "")
 
 		if index != "project/lab: Lab network\nglobal/me: Prefers Spanish" {
 			t.Errorf("index = %q", index)
@@ -260,6 +261,43 @@ func TestMemory(t *testing.T) {
 			t.Error("delete still refuses the scope/name form")
 		}
 	})
+
+	t.Run("ME-19 list scopes: project, global, projects and one project's memos", func(t *testing.T) {
+		env := memoryEnv(t)
+		slug := projectSlug(env.WorkDir)
+		memory(t, env, map[string]any{"action": "write", "name": "build", "content": "project build"})
+		memory(t, env, map[string]any{"action": "write", "name": "style", "content": "global style", "scope": "global"})
+		other := filepath.Join(env.MemoryDir, "projects", "other-proj")
+		os.MkdirAll(other, 0o700)
+		os.WriteFile(filepath.Join(other, "notes.md"), []byte("other notes"), 0o600)
+		os.WriteFile(filepath.Join(other, "ideas.md"), []byte("other ideas"), 0o600)
+
+		for scope, want := range map[string]string{
+			"":           "project/build: project build\nglobal/style: global style",
+			"all":        "project/build: project build\nglobal/style: global style",
+			"project":    "project/build: project build",
+			"global":     "global/style: global style",
+			slug:         "project/build: project build",
+			"other-proj": "other-proj/ideas: other ideas\nother-proj/notes: other notes",
+		} {
+			got, err := memory(t, env, map[string]any{"action": "list", "scope": scope})
+			if err != nil || got != want {
+				t.Errorf("list scope %q = %q err = %v", scope, got, err)
+			}
+		}
+
+		projects, err := memory(t, env, map[string]any{"action": "list", "scope": "projects"})
+		if err != nil || projects != "other-proj: 2 memos\n"+fmt.Sprintf("%s: 1 memo", slug) {
+			t.Errorf("projects = %q err = %v", projects, err)
+		}
+
+		if _, err := memory(t, env, map[string]any{"action": "list", "scope": "nosuch"}); err == nil {
+			t.Error("list of a project that does not exist was accepted")
+		}
+		if _, err := memory(t, env, map[string]any{"action": "write", "name": "x", "content": "y", "scope": "other-proj"}); err == nil {
+			t.Error("write still refuses a project slug as scope")
+		}
+	})
 }
 
 func TestMemoFront(t *testing.T) {
@@ -329,7 +367,7 @@ func TestMemoryOddFolderNames(t *testing.T) {
 		env := Env{WorkDir: filepath.Join(t.TempDir(), "proj[1]"), MemoryDir: t.TempDir()}
 		memory(t, env, map[string]any{"action": "write", "name": "note", "content": "kept"})
 
-		if index := memoryList(env); index != "project/note: kept" {
+		if index, _ := memoryList(env, ""); index != "project/note: kept" {
 			t.Errorf("index = %q", index)
 		}
 	})
