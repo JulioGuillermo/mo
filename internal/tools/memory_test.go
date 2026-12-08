@@ -19,6 +19,7 @@ package tools
 // | ME-15 | Edge     | an over-length summary warns that the index will cut it           | P2       |
 // | ME-16 | Edge     | a memo missing the top warns and says how to get it in            | P2       |
 // | ME-17 | Happy    | a fitting memo, an off index and unlimited caps stay silent       | P2       |
+// | ME-18 | Happy    | read accepts the index's scope/name form without the m: prefix    | P1       |
 
 import (
 	"context"
@@ -222,6 +223,41 @@ func TestMemory(t *testing.T) {
 		free.MemoryIndexOn = true
 		if got, _ := memory(t, free, map[string]any{"action": "write", "name": "x", "content": "y", "summary": strings.Repeat("s", 20)}); got != "saved" {
 			t.Errorf("unlimited caps warn: %q", got)
+		}
+	})
+
+	t.Run("ME-18 read accepts the index's scope/name form without the m: prefix", func(t *testing.T) {
+		env := memoryEnv(t)
+		memory(t, env, map[string]any{"action": "write", "name": "build", "content": "project build"})
+		memory(t, env, map[string]any{"action": "write", "name": "style", "content": "global style", "scope": "global"})
+		other := filepath.Join(env.MemoryDir, "projects", "other-proj")
+		os.MkdirAll(other, 0o700)
+		os.WriteFile(filepath.Join(other, "notes.md"), []byte("other project"), 0o600)
+
+		for name, want := range map[string]string{
+			"project/build":    "project build",
+			"global/style":     "global style",
+			"other-proj/notes": "other project",
+			"m:global/style":   "global style",
+			"build":            "project build",
+		} {
+			got, err := memory(t, env, map[string]any{"action": "read", "name": name})
+			if err != nil || !strings.HasPrefix(got, want) {
+				t.Errorf("read %q = %q err = %v", name, got, err)
+			}
+		}
+
+		for _, name := range []string{"other-proj/UPPER", "other-proj/..", "nosuchscope/x", "project/UPPER"} {
+			if _, err := memory(t, env, map[string]any{"action": "read", "name": name}); err == nil {
+				t.Errorf("read %q was accepted", name)
+			}
+		}
+
+		if _, err := memory(t, env, map[string]any{"action": "write", "name": "global/x", "content": "y"}); err == nil {
+			t.Error("write still refuses the scope/name form")
+		}
+		if _, err := memory(t, env, map[string]any{"action": "delete", "name": "global/style"}); err == nil {
+			t.Error("delete still refuses the scope/name form")
 		}
 	})
 }

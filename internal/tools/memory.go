@@ -24,7 +24,7 @@ var memoryNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
 var memoryHelp = []helpTopic{
 	{"list", "the notes of this project and the global ones, each with its summary, the first line."},
-	{"read", "name: a note, or an id search gave: m:name a note, c:id a past conversation's turns, c:id#3 one turn whole."},
+	{"read", "name: a note, or scope/name as the index shows, or an id search gave: m:name a note, c:id a past conversation's turns, c:id#3 one turn whole."},
 	{"write", "name (lowercase letters, digits, - and _), content: save a note; scope: project (default) or global, for every project. summary: optional one line for the injected index, reserved for what matters in every session — without it the memo stays out of the index. priority: optional rank for the index order, higher first."},
 	{"delete", "name, scope: delete a note."},
 	{"search", "query: words to find in the notes and past conversations; scope: project (default) or all, every project's. kind: notes or conversations only. count: results (6, at most 20)."},
@@ -85,6 +85,10 @@ func runMemory(_ context.Context, env Env, raw json.RawMessage) (string, error) 
 			return readMemory(env, strings.TrimPrefix(args.Name, memoryPrefix))
 		}
 		return env.Recall.read(env, args.Name)
+	}
+	// The index shows memos as scope/name; accept that form directly.
+	if args.Action == "read" && strings.Contains(args.Name, "/") {
+		return readMemory(env, args.Name)
 	}
 	if args.Scope == "all" {
 		return "", errors.New("scope all is for search: use project or global")
