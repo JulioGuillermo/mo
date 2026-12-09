@@ -29,6 +29,9 @@ type uiScript struct {
 	uis     *UIs
 	event   UIEvent
 	outcome UIOutcome
+	// busy tells a handler runs, perhaps waiting for a permission answer;
+	// the pump and the user's clicks keep off it while it does.
+	busy bool
 }
 
 // loadScript runs an interface's script in a new sandbox, its state as the
@@ -97,6 +100,8 @@ func (u *UIs) runHandler(ui *UI, base UIEvent, handler string) UIOutcome {
 		return fail(fmt.Sprintf("the script defines no function %q", handler))
 	}
 	script.ui, script.uis, script.event, script.outcome = ui, u, base, UIOutcome{}
+	script.busy = true
+	defer func() { script.busy = false }()
 	event := script.state.NewTable()
 	event.RawSetString("id", lua.LString(base.Element))
 	event.RawSetString("type", lua.LString(base.Event))

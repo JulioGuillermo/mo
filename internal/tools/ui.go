@@ -240,6 +240,10 @@ type UI struct {
 	Values  map[string]string         `json:"values,omitempty"`
 	Changes map[string]map[string]any `json:"changes,omitempty"`
 	State   map[string]any            `json:"state,omitempty"`
+	// Perms are the user's decisions on the script's writing operations,
+	// by "edit:/abs/path" and "remove:/abs/path": true lets the operation
+	// on that path go, false keeps it from going.
+	Perms map[string]bool `json:"perms,omitempty"`
 	// Error is the script's last error, shown under the interface.
 	Error string `json:"error,omitempty"`
 	// Version counts the model's updates, Seen whether the user opened it
@@ -383,6 +387,10 @@ type UIs struct {
 	// whether the pump runs.
 	fsWatches map[fsKey]*fsChanges
 	pumping   bool
+	// fsAsks holds the permission asks waiting for the user's answer, by
+	// their number; askID is the number last given.
+	fsAsks map[int]*fsAsk
+	askID  int
 }
 
 // NewUIs takes the session folder and the working directory, where the
@@ -542,15 +550,20 @@ func (u *UIs) startPump() {
 func (u *UIs) pumpFS() {
 	remaining := fsPumpBatch
 	for key, set := range u.fsWatches {
+		ui := u.uiOf(key.id, key.conv)
+		if ui == nil {
+			u.dropFSChanges(key)
+			continue
+		}
+		// A script waiting for a permission answer keeps its changes
+		// queued until the answer comes.
+		if ui.script != nil && ui.script.busy {
+			continue
+		}
 		for len(set.queue) > 0 && remaining > 0 {
 			change := set.queue[0]
 			set.queue = set.queue[1:]
 			remaining--
-			ui := u.uiOf(key.id, key.conv)
-			if ui == nil {
-				u.dropFSChanges(key)
-				break
-			}
 			event := UIEvent{UI: key.id, Title: ui.Title, Event: "fs", Path: change.path, Op: change.op, conv: key.conv}
 			outcome := u.runHandler(ui, event, change.handler)
 			if outcome.Removed {
@@ -664,6 +677,7 @@ func (ui *UI) copied() UI {
 	out := *ui
 	out.Values = maps.Clone(ui.Values)
 	out.State = maps.Clone(ui.State)
+	out.Perms = maps.Clone(ui.Perms)
 	if ui.Changes != nil {
 		out.Changes = map[string]map[string]any{}
 		for id, props := range ui.Changes {
@@ -762,6 +776,11 @@ func (u *UIs) update(id int, title string, tree *UINode, script *string) error {
 		if err := u.startScript(&next); err != nil {
 			return err
 		}
+		if script != nil {
+			// The script that waited for a permission is gone; its asks
+			// end with it.
+			u.cancelFSAsks(found.Conversation, found.ID, "the script was replaced while it waited for a permission")
+		}
 	}
 	next.Version++
 	next.Seen = false
@@ -818,6 +837,7 @@ func (u *UIs) Remove(id int) error {
 	}
 	u.uis = slices.DeleteFunc(u.uis, func(each *UI) bool { return each.Conversation == u.conversation && each.ID == id })
 	u.dropFSChanges(fsKey{conv: u.conversation, id: id})
+	u.cancelFSAsks(u.conversation, id, "the interface was removed")
 	u.save()
 	return nil
 }
@@ -866,6 +886,11 @@ func (u *UIs) fire(id int, element, event string, at *[2]float64) UIOutcome {
 	case slices.Contains([]string{UINotify, UISubmit, UIClose, UIRemove}, handler):
 		outcome = u.act(ui, base, handler, "")
 	default:
+		// A script waiting for a permission answer takes no click while
+		// it waits.
+		if ui.script != nil && ui.script.busy {
+			return UIOutcome{}
+		}
 		outcome = u.runHandler(ui, base, handler)
 	}
 	if outcome.Removed {
