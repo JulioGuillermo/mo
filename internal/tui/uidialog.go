@@ -674,9 +674,16 @@ func (m model) uiMenu(id int) (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
-	options := []huh.Option[string]{huh.NewOption("open it", "open"), huh.NewOption("remove it", "remove")}
+	options := []huh.Option[string]{
+		huh.NewOption("open it", "open"),
+		huh.NewOption("permissions", "perms"),
+		huh.NewOption("remove it", "remove"),
+	}
 	return m.showChoices(fmt.Sprintf("UI %d", id), ui.Title, options, func(m model, choice string) (tea.Model, tea.Cmd) {
-		if choice == "remove" {
+		switch choice {
+		case "perms":
+			return m.uiPermsMenu(id)
+		case "remove":
 			_ = m.uis().Remove(id)
 			delete(m.uiLives, id)
 			if m.uiOpen == id {
@@ -686,4 +693,35 @@ func (m model) uiMenu(id int) (tea.Model, tea.Cmd) {
 		}
 		return m.openUI(id)
 	})
+}
+
+// uiPermsMenu lists the decisions the interface's scripts hold on paths,
+// each turned around by a click so the script asks again or not for it.
+func (m model) uiPermsMenu(id int) (tea.Model, tea.Cmd) {
+	ui, ok := m.uis().Get(id)
+	if !ok {
+		return m, nil
+	}
+	if len(ui.Perms) == 0 {
+		return m.emit(m.printer.Note(fmt.Sprintf("UI %d keeps no permissions", id)))
+	}
+	keys := make([]string, 0, len(ui.Perms))
+	for key := range ui.Perms {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	options := make([]huh.Option[string], 0, len(keys))
+	for _, key := range keys {
+		kind, path, _ := strings.Cut(key, ":")
+		state := "denied"
+		if ui.Perms[key] {
+			state = "allowed"
+		}
+		options = append(options, huh.NewOption(fmt.Sprintf("%s %s · %s", kind, path, state), key))
+	}
+	return m.showChoices(fmt.Sprintf("UI %d permissions", id), "a click turns the decision around", options,
+		func(m model, choice string) (tea.Model, tea.Cmd) {
+			m.uis().SetPerm(id, choice, !ui.Perms[choice])
+			return m.uiPermsMenu(id)
+		})
 }

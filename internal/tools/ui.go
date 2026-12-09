@@ -728,6 +728,24 @@ func (u *UIs) SetValue(id int, element, value string) {
 	}
 }
 
+// SetPerm keeps the user's decision on an interface's operation on a
+// path, by a key like "edit:/abs/path", so the script does not ask again:
+// allow lets the operation on that path go, deny keeps it from going. The
+// decision is kept with the interface.
+func (u *UIs) SetPerm(id int, key string, allow bool) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	found := u.find(id)
+	if found == nil {
+		return
+	}
+	if found.Perms == nil {
+		found.Perms = map[string]bool{}
+	}
+	found.Perms[key] = allow
+	u.save()
+}
+
 func (u *UIs) create(title, script string, tree UINode) (int, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()

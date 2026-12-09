@@ -8,6 +8,8 @@ package tui
 // | FA-04 | Happy    | Esc puts the question off with a mark in the panel; the mark reopens it   | P1       |
 // | FA-05 | Edge     | While the screen is held the question waits and tries again               | P1       |
 // | FA-06 | Edge     | An ask answered elsewhere closes the question left open                   | P1       |
+// | FA-07 | Happy    | The interface's menu offers its permissions, listing the decisions kept    | P1       |
+// | FA-08 | Happy    | A click turns a decision around, allowed to denied, and keeps it          | P1       |
 
 import (
 	"context"
@@ -208,6 +210,37 @@ func TestFsAsks(t *testing.T) {
 		m = updated.(model)
 		if m.popup != nil {
 			t.Errorf("popup %+v stayed over an ask that is gone", m.popup)
+		}
+	})
+
+	t.Run("FA-07 the interface's menu offers its permissions, listing the decisions kept", func(t *testing.T) {
+		m, uis, id, _ := fsAskModel(t)
+		uis.SetPerm(id, "edit:/home/user/note.txt", true)
+
+		updated, _ := m.uiMenu(id)
+		m = updated.(model)
+		if !strings.Contains(menuView(m), "permissions") {
+			t.Fatalf("menu:\n%s", menuView(m))
+		}
+		m = pick(t, m, "permissions")
+		if !strings.Contains(menuView(m), "note.txt") || !strings.Contains(menuView(m), "allowed") {
+			t.Errorf("permissions menu:\n%s", menuView(m))
+		}
+	})
+
+	t.Run("FA-08 a click turns a decision around, allowed to denied, and keeps it", func(t *testing.T) {
+		m, uis, id, _ := fsAskModel(t)
+		const key = "edit:/home/user/note.txt"
+		uis.SetPerm(id, key, true)
+
+		updated, _ := m.uiMenu(id)
+		m = updated.(model)
+		m = pick(t, m, "permissions")
+		m = pick(t, m, "allowed")
+
+		ui, _ := uis.Get(id)
+		if ui.Perms[key] || !strings.Contains(menuView(m), "denied") {
+			t.Errorf("perms %+v menu:\n%s", ui.Perms, menuView(m))
 		}
 	})
 }
