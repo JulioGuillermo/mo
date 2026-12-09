@@ -203,6 +203,9 @@ type model struct {
 	uiStore *tools.UIs
 	// pluginSends is how the messages plugins send the model stand.
 	pluginSends *pluginSends
+	// fsAsks is how the file-system permission asks that wait for the user
+	// stand: whether one was put off and whether a retry is coming.
+	fsAsks *fsAskQueue
 	// svgs draws the svg nodes of interfaces, away from the screen.
 	svgs             *svgFrames
 	sixel            *sixelScreen
@@ -538,7 +541,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if _, ok := m.dialogUIs().Get(m.uiOpen); !ok {
 			m.uiOpen = 0
 		}
-		return m, nil
+		return m.syncFsAsks()
 	}
 	if page, ok := msg.(signInPageMsg); ok {
 		return m.showSignInPage(page)
@@ -556,6 +559,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.pluginJudged(msg)
 	case pluginRetryMsg:
 		return m.pluginRetried()
+	case fsAskRetryMsg:
+		return m.fsAskRetried()
 	case pluginViewMsg:
 		return m.viewArgument(string(msg))
 	case fileCopiedMsg:
