@@ -1,7 +1,7 @@
 package tools
 
 // The fs the interfaces' scripts reach: reading the file system without
-// asking, the writing one day gated by permissions. Relative paths are
+// asking, writing it with the user's permission. Relative paths are
 // taken from the working directory, as mo.fs takes them for the plugins.
 
 import (
@@ -23,17 +23,27 @@ type uiFS struct {
 	// watchFn starts the watching of a path for the interface the fs
 	// belongs to; a fs without one cannot watch.
 	watchFn func(path, handler string) error
+	// permFn tells whether a script may kind (fsPermEdit or
+	// fsPermRemove) path, asking the user when no decision is kept; a
+	// fs without one cannot write. Its error says why the operation may
+	// not go.
+	permFn func(kind, path string) error
 }
 
 // table is the fs a script sees, each function taking paths and answering
 // nil and the reason when it did not work.
 func (f uiFS) table(state *lua.LState) *lua.LTable {
 	functions := map[string]lua.LGFunction{
-		"list":  f.list,
-		"stat":  f.stat,
-		"glob":  f.glob,
-		"read":  f.read,
-		"watch": f.watch,
+		"list":   f.list,
+		"stat":   f.stat,
+		"glob":   f.glob,
+		"read":   f.read,
+		"watch":  f.watch,
+		"write":  f.write,
+		"mkdir":  f.mkdir,
+		"copy":   f.copy,
+		"move":   f.move,
+		"remove": f.remove,
 	}
 	table := state.NewTable()
 	for name, function := range functions {
@@ -53,6 +63,16 @@ func fsFailed(state *lua.LState, err error) int {
 	state.Push(lua.LNil)
 	state.Push(lua.LString(err.Error()))
 	return 2
+}
+
+// askPermission tells whether the script may kind (fsPermEdit or
+// fsPermRemove) path, asking the user when no decision is kept; a fs with
+// no one to ask cannot write. Its error says why the operation may not go.
+func (f uiFS) askPermission(kind, path string) error {
+	if f.permFn == nil {
+		return fmt.Errorf("%s: permissions are not available here", path)
+	}
+	return f.permFn(kind, path)
 }
 
 // list gives the entries of a folder, sorted, each {name, is_dir, size}.
@@ -162,4 +182,100 @@ func (f uiFS) read(state *lua.LState) int {
 	}
 	state.Push(lua.LString(data))
 	return 1
+}
+
+// write saves data to a file, making it when it does not exist and
+// overwriting it when it does; it asks edit permission for the path.
+func (f uiFS) write(state *lua.LState) int {
+	path := f.resolve(state.CheckString(1))
+	data := state.CheckString(2)
+	if err := f.askPermission(fsPermEdit, path); err != nil {
+		return fsFailed(state, err)
+	}
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		return fsFailed(state, err)
+	}
+	state.Push(lua.LBool(true))
+	return 1
+}
+
+// mkdir makes a folder whose parent is there; it asks edit permission for
+// the path.
+func (f uiFS) mkdir(state *lua.LState) int {
+	path := f.resolve(state.CheckString(1))
+	if err := f.askPermission(fsPermEdit, path); err != nil {
+		return fsFailed(state, err)
+	}
+	if err := os.Mkdir(path, 0o755); err != nil {
+		return fsFailed(state, err)
+	}
+	state.Push(lua.LBool(true))
+	return 1
+}
+
+// copy puts a file's content at another path, making it or overwriting
+// it; it asks edit permission for the destination, the source is only
+// read.
+func (f uiFS) copy(state *lua.LState) int {
+	from := f.resolve(state.CheckString(1))
+	to := f.resolve(state.CheckString(2))
+	if err := f.askPermission(fsPermEdit, to); err != nil {
+		return fsFailed(state, err)
+	}
+	if err := uiCopyFile(from, to); err != nil {
+		return fsFailed(state, err)
+	}
+	state.Push(lua.LBool(true))
+	return 1
+}
+
+// move puts a file at another path, the old one gone; it asks edit of the
+// destination and remove of the source.
+func (f uiFS) move(state *lua.LState) int {
+	from := f.resolve(state.CheckString(1))
+	to := f.resolve(state.CheckString(2))
+	if err := f.askPermission(fsPermEdit, to); err != nil {
+		return fsFailed(state, err)
+	}
+	if err := f.askPermission(fsPermRemove, from); err != nil {
+		return fsFailed(state, err)
+	}
+	if err := os.Rename(from, to); err != nil {
+		return fsFailed(state, err)
+	}
+	state.Push(lua.LBool(true))
+	return 1
+}
+
+// remove deletes a file or an empty folder; it asks remove permission for
+// the path.
+func (f uiFS) remove(state *lua.LState) int {
+	path := f.resolve(state.CheckString(1))
+	if err := f.askPermission(fsPermRemove, path); err != nil {
+		return fsFailed(state, err)
+	}
+	if err := os.Remove(path); err != nil {
+		return fsFailed(state, err)
+	}
+	state.Push(lua.LBool(true))
+	return 1
+}
+
+// uiCopyFile puts a file's content at another path, making it or
+// overwriting it, streaming so a large file costs no memory.
+func uiCopyFile(from, to string) error {
+	src, err := os.Open(from)
+	if err != nil {
+		return err
+	}
+	defer src.Close()
+	dst, err := os.Create(to)
+	if err != nil {
+		return err
+	}
+	defer dst.Close()
+	if _, err := io.Copy(dst, src); err != nil {
+		return err
+	}
+	return nil
 }

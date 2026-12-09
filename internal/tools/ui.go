@@ -1017,6 +1017,7 @@ A button without on_click notifies.`},
 	{"script", `Lua (base, table, string, math), run on the user's side. A function gets e.id, e.type (click|input|change), e.value; a click on an svg, e.x and e.y too.
 fs reads files without asking, relative paths from the working directory: fs.list(dir), fs.stat(path), fs.glob(pattern), fs.read(path) up to 50 MB, or fs.read(path, offset, length) for a chunk; each answers nil and the reason when it failed.
 fs.watch(path, name) calls name on changes of a file or of the entries of a folder: e.type is "fs", with e.path and e.op (create|write|remove|rename|chmod).
+fs.write(path, data), fs.mkdir(path), fs.copy(from, to), fs.move(from, to) and fs.remove(path) change the file system, asking the user's permission for the paths they touch (edit to create or change, remove to delete or move away) and waiting for the answer; each answers nil and the reason when denied or failed. mkdir needs its parent there, remove deletes files and empty folders.
 ui.set shows its change at once: updating the interface needs no notify. Let it tell you only what you must act on, usually once, with submit.
 ui.set(id, {text=..., ...})  change a node: text, label, value, options, min, max, step, svg, placeholder, title, fg, bg, border, bold, visible, disabled, width, height
 ui.get(id)                   a node's fields, and checked

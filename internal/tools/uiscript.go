@@ -58,6 +58,12 @@ func (u *UIs) loadScript(ui *UI) (*uiScript, error) {
 	state.SetGlobal("ui", script.table)
 	state.SetGlobal("fs", uiFS{workDir: u.workDir, watchFn: func(path, handler string) error {
 		return u.addWatch(ui, path, handler)
+	}, permFn: func(kind, path string) error {
+		allowed, err := u.fsPermission(ui, kind, path)
+		if !allowed && err == nil {
+			err = fmt.Errorf("the user denied %s of %s", kind, path)
+		}
+		return err
 	}}.table(state))
 	ctx, cancel := context.WithTimeout(context.Background(), uiScriptLoadTimeout)
 	defer cancel()

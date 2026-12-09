@@ -13,9 +13,17 @@ package tools
 // | FS-09 | Happy    | fs.watch on a folder tells the create of an entry                      | P0       |
 // | FS-10 | Error    | fs.watch refuses a missing path and a function the script lacks        | P0       |
 // | FS-11 | Happy    | updating a script watches afresh, and removing stops the watching      | P0       |
+// | FS-12 | Happy    | fs.write writes a file, asking edit of the path                        | P0       |
+// | FS-13 | Error    | a denied write answers nil and the reason, leaving no file             | P0       |
+// | FS-14 | Happy    | fs.mkdir and fs.copy ask edit of the paths they make or fill           | P0       |
+// | FS-15 | Happy    | fs.move asks edit of the destination and remove of the source          | P0       |
+// | FS-16 | Error    | fs.remove deletes a file and refuses a full folder or a missing path   | P0       |
+// | FS-17 | Error    | the writing operations say so when there is no one to ask              | P1       |
+// | FS-18 | Happy    | a script's write goes through the manager's permission                 | P0       |
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -55,6 +63,30 @@ func fsCall(t *testing.T, state *lua.LState, expr string) []any {
 	}
 	state.SetTop(0)
 	return answers
+}
+
+// fsPermState opens a sandbox whose fs can write, asking answer for each
+// permission and recording each ask as "kind path", in order.
+func fsPermState(t *testing.T, workDir string, answer func(kind, path string) error) (*lua.LState, *[]string) {
+	t.Helper()
+	state := lua.NewState(lua.Options{SkipOpenLibs: true})
+	luabox.Sandbox(state)
+	asks := []string{}
+	perm := func(kind, path string) error {
+		asks = append(asks, kind+" "+path)
+		return answer(kind, path)
+	}
+	state.SetGlobal("fs", uiFS{workDir: workDir, permFn: perm}.table(state))
+	t.Cleanup(func() { state.Close() })
+	return state, &asks
+}
+
+// fsAllow is an answer that allows every ask.
+func fsAllow(kind, path string) error { return nil }
+
+// fsDeny is an answer that denies every ask.
+func fsDeny(kind, path string) error {
+	return fmt.Errorf("the user denied %s of %s", kind, path)
 }
 
 // fsWatchUI creates an interface with a script in a folder, to watch.
@@ -294,6 +326,168 @@ end`
 		}
 		if len(uis.fsWatches) != 0 {
 			t.Errorf("fsWatches after remove = %+v", uis.fsWatches)
+		}
+	})
+
+	t.Run("FS-12 fs.write writes a file, asking edit of the path", func(t *testing.T) {
+		dir := t.TempDir()
+		state, asks := fsPermState(t, dir, fsAllow)
+		answers := fsCall(t, state, `fs.write("note.txt", "hola")`)
+		if len(answers) != 1 || answers[0] != true {
+			t.Fatalf("fs.write = %+v", answers)
+		}
+		if want := []string{"edit " + filepath.Join(dir, "note.txt")}; !reflect.DeepEqual(*asks, want) {
+			t.Errorf("asks = %v, want %v", *asks, want)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "note.txt"))
+		if err != nil || string(data) != "hola" {
+			t.Errorf("note.txt = %q, %v", data, err)
+		}
+	})
+
+	t.Run("FS-13 a denied write answers nil and the reason, leaving no file", func(t *testing.T) {
+		dir := t.TempDir()
+		state, _ := fsPermState(t, dir, fsDeny)
+		answers := fsCall(t, state, `fs.write("note.txt", "hola")`)
+		if len(answers) != 2 || answers[0] != nil || !strings.Contains(answers[1].(string), "denied") {
+			t.Fatalf("fs.write = %+v", answers)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "note.txt")); !os.IsNotExist(err) {
+			t.Errorf("note.txt was written despite the denial: %v", err)
+		}
+	})
+
+	t.Run("FS-14 fs.mkdir and fs.copy ask edit of the paths they make or fill", func(t *testing.T) {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "note.txt"), []byte("hola"), 0o644)
+		state, asks := fsPermState(t, dir, fsAllow)
+		if answers := fsCall(t, state, `fs.mkdir("sub")`); len(answers) != 1 || answers[0] != true {
+			t.Fatalf("fs.mkdir = %+v", answers)
+		}
+		if answers := fsCall(t, state, `fs.copy("note.txt", "sub/note.txt")`); len(answers) != 1 || answers[0] != true {
+			t.Fatalf("fs.copy = %+v", answers)
+		}
+		want := []string{
+			"edit " + filepath.Join(dir, "sub"),
+			"edit " + filepath.Join(dir, "sub", "note.txt"),
+		}
+		if !reflect.DeepEqual(*asks, want) {
+			t.Errorf("asks = %v, want %v", *asks, want)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "sub", "note.txt"))
+		if err != nil || string(data) != "hola" {
+			t.Errorf("sub/note.txt = %q, %v", data, err)
+		}
+	})
+
+	t.Run("FS-15 fs.move asks edit of the destination and remove of the source", func(t *testing.T) {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "note.txt"), []byte("hola"), 0o644)
+		os.Mkdir(filepath.Join(dir, "sub"), 0o755)
+		state, asks := fsPermState(t, dir, fsAllow)
+		if answers := fsCall(t, state, `fs.move("note.txt", "sub/note.txt")`); len(answers) != 1 || answers[0] != true {
+			t.Fatalf("fs.move = %+v", answers)
+		}
+		want := []string{
+			"edit " + filepath.Join(dir, "sub", "note.txt"),
+			"remove " + filepath.Join(dir, "note.txt"),
+		}
+		if !reflect.DeepEqual(*asks, want) {
+			t.Errorf("asks = %v, want %v", *asks, want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "note.txt")); !os.IsNotExist(err) {
+			t.Errorf("the source is still there: %v", err)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "sub", "note.txt"))
+		if err != nil || string(data) != "hola" {
+			t.Errorf("sub/note.txt = %q, %v", data, err)
+		}
+	})
+
+	t.Run("FS-16 fs.remove deletes a file and refuses a full folder or a missing path", func(t *testing.T) {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "gone.txt"), nil, 0o644)
+		os.Mkdir(filepath.Join(dir, "full"), 0o755)
+		os.WriteFile(filepath.Join(dir, "full", "in.txt"), nil, 0o644)
+		state, asks := fsPermState(t, dir, fsAllow)
+		if answers := fsCall(t, state, `fs.remove("gone.txt")`); len(answers) != 1 || answers[0] != true {
+			t.Fatalf("fs.remove = %+v", answers)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "gone.txt")); !os.IsNotExist(err) {
+			t.Errorf("gone.txt is still there: %v", err)
+		}
+		if answers := fsCall(t, state, `fs.remove("full")`); len(answers) != 2 || answers[0] != nil || !strings.Contains(answers[1].(string), "directory not empty") {
+			t.Errorf("fs.remove on a full folder = %+v", answers)
+		}
+		if answers := fsCall(t, state, `fs.remove("missing.txt")`); len(answers) != 2 || answers[0] != nil || !strings.Contains(answers[1].(string), "no such file") {
+			t.Errorf("fs.remove on a missing path = %+v", answers)
+		}
+		want := []string{
+			"remove " + filepath.Join(dir, "gone.txt"),
+			"remove " + filepath.Join(dir, "full"),
+			"remove " + filepath.Join(dir, "missing.txt"),
+		}
+		if !reflect.DeepEqual(*asks, want) {
+			t.Errorf("asks = %v, want %v", *asks, want)
+		}
+	})
+
+	t.Run("FS-17 the writing operations say so when there is no one to ask", func(t *testing.T) {
+		state := fsState(t, t.TempDir())
+		for _, expr := range []string{
+			`fs.write("f.txt", "x")`,
+			`fs.mkdir("sub")`,
+			`fs.copy("f.txt", "g.txt")`,
+			`fs.move("f.txt", "g.txt")`,
+			`fs.remove("f.txt")`,
+		} {
+			answers := fsCall(t, state, expr)
+			if len(answers) != 2 || answers[0] != nil || !strings.Contains(answers[1].(string), "not available") {
+				t.Errorf("%s = %+v", expr, answers)
+			}
+		}
+	})
+
+	t.Run("FS-18 a script's write goes through the manager's permission", func(t *testing.T) {
+		registry, uis, dir := uiFSRegistry(t)
+		tree := map[string]any{"type": "panel", "children": []any{
+			map[string]any{"type": "label", "id": "out"},
+			map[string]any{"type": "button", "id": "go", "on_click": "save"},
+		}}
+		script := `
+function save(e)
+	local ok, why = fs.write("note.txt", "hola")
+	if ok then ui.set("out", {text = "written"}) else ui.set("out", {text = why}) end
+end`
+		created, isError := registry.Run(context.Background(), llm.ToolCall{Name: "ui", Args: args(t, map[string]any{
+			"action": "create", "title": "Save", "tree": tree, "script": script,
+		})})
+		if isError {
+			t.Fatalf("create: %s", created)
+		}
+		// Fire blocks while the script waits for the permission answer.
+		done := make(chan struct{})
+		go func() {
+			uis.Fire(1, "go", "click")
+			close(done)
+		}()
+		waitFS(t, "the ask", func() bool { return len(uis.FsPending()) > 0 })
+		ask := uis.FsPending()[0]
+		if ask.UI != 1 || ask.Kind != fsPermEdit || ask.Path != filepath.Join(dir, "note.txt") {
+			t.Errorf("ask = %+v, want UI 1 edit of %s", ask, filepath.Join(dir, "note.txt"))
+		}
+		if !uis.FsAnswer(ask.ID, true) {
+			t.Fatalf("FsAnswer refused the ask")
+		}
+		<-done
+		ui, _ := uis.Get(1)
+		out, _ := findUINode(ui.Shown(), "out")
+		if out.Text != "written" {
+			t.Errorf("label text = %q", out.Text)
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "note.txt"))
+		if err != nil || string(data) != "hola" {
+			t.Errorf("note.txt = %q, %v", data, err)
 		}
 	})
 }
