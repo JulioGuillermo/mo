@@ -10,6 +10,8 @@ package tui
 // | FA-06 | Edge     | An ask answered elsewhere closes the question left open                   | P1       |
 // | FA-07 | Happy    | The interface's menu offers its permissions, listing the decisions kept    | P1       |
 // | FA-08 | Happy    | A click turns a decision around, allowed to denied, and keeps it          | P1       |
+// | FA-09 | Happy    | The question goes over the interface's dialog; the answer frees it        | P0       |
+// | FA-10 | Edge     | An event arriving while the script waits keeps its turn, not lost         | P1       |
 
 import (
 	"context"
@@ -90,6 +92,98 @@ func chooseFsAsk(t *testing.T, m model, option int) model {
 	}
 	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	return updated.(model)
+}
+
+// pointOn finds the first place on screen showing text, as a click would.
+func pointOn(t *testing.T, m model, text string) tea.Mouse {
+	t.Helper()
+	view := ansi.Strip(m.View().Content)
+	for y, line := range strings.Split(view, "\n") {
+		if x := strings.Index(line, text); x >= 0 {
+			return tea.Mouse{X: ansi.StringWidth(line[:x]) + 1, Y: y, Button: tea.MouseLeft}
+		}
+	}
+	t.Fatalf("%q is not on screen:\n%s", text, view)
+	return tea.Mouse{}
+}
+
+// updateSoon feeds a message to the model and fails when the model does not
+// take it in a moment: no message, a script waiting for a permission answer
+// among them, may hold the screen's loop.
+func updateSoon(t *testing.T, m model, msg tea.Msg) (model, tea.Cmd) {
+	t.Helper()
+	type taken struct {
+		m   model
+		cmd tea.Cmd
+	}
+	done := make(chan taken, 1)
+	go func() {
+		updated, cmd := m.Update(msg)
+		done <- taken{updated.(model), cmd}
+	}()
+	select {
+	case r := <-done:
+		return r.m, r.cmd
+	case <-time.After(5 * time.Second):
+		t.Fatal("the model did not take the message; something holds its loop")
+		return m, nil
+	}
+}
+
+// offLoop runs a command's messages as the program would, off the test's own
+// goroutine, so a script that waits for the answer does not stall the test.
+func offLoop(t *testing.T, cmd tea.Cmd) <-chan tea.Msg {
+	t.Helper()
+	msgs := make(chan tea.Msg, 16)
+	var pump func(cmd tea.Cmd, depth int)
+	pump = func(cmd tea.Cmd, depth int) {
+		if cmd == nil || depth > 6 {
+			return
+		}
+		msg := cmd()
+		if batch, ok := msg.(tea.BatchMsg); ok {
+			for _, each := range batch {
+				pump(each, depth+1)
+			}
+			return
+		}
+		if msg != nil {
+			msgs <- msg
+		}
+	}
+	go pump(cmd, 0)
+	return msgs
+}
+
+// awaitFired waits for what a script led to among the messages it sent.
+func awaitFired(t *testing.T, msgs <-chan tea.Msg) tea.Msg {
+	t.Helper()
+	for {
+		select {
+		case msg := <-msgs:
+			if fired, ok := msg.(uiFiredMsg); ok {
+				return fired
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the script's outcome never came")
+			return nil
+		}
+	}
+}
+
+// fsAskDialog opens the test interface as its dialog and clicks its button
+// as a user would, returning the model and the command running the script.
+func fsAskDialog(t *testing.T, m model) (model, tea.Cmd) {
+	t.Helper()
+	m = clickOnFor(t, m, "Writer", 3)
+	if m.uiOpen == 0 {
+		t.Fatalf("the interface is not open as a dialog")
+	}
+	m, cmd := updateSoon(t, m, tea.MouseClickMsg(pointOn(t, m, "Go")))
+	if cmd == nil {
+		t.Fatal("the click started no script")
+	}
+	return m, cmd
 }
 
 func TestFsAsks(t *testing.T) {
@@ -241,6 +335,79 @@ func TestFsAsks(t *testing.T) {
 		ui, _ := uis.Get(id)
 		if ui.Perms[key] || !strings.Contains(menuView(m), "denied") {
 			t.Errorf("perms %+v menu:\n%s", ui.Perms, menuView(m))
+		}
+	})
+
+	t.Run("FA-09 the question goes over the interface's dialog; the answer frees it", func(t *testing.T) {
+		m, uis, id, dir := fsAskModel(t)
+		m, cmd := fsAskDialog(t, m)
+
+		// The script waits for the answer while the test goes on: the
+		// question must open over the interface's own dialog, which holds
+		// the screen the way any other screen holder does not.
+		fired := offLoop(t, cmd)
+		deadline := time.Now().Add(5 * time.Second)
+		for len(uis.FsPending()) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("the script's ask never waited")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		updated, _ := m.Update(uiChangedMsg{})
+		m = updated.(model)
+		if m.uiOpen != id {
+			t.Fatalf("the interface's dialog is not open: %d", m.uiOpen)
+		}
+		if m.popup == nil || !m.popup.fsAsk {
+			t.Fatalf("no question over the open dialog:\n%s", shown(m))
+		}
+
+		m = chooseFsAsk(t, m, 0)
+		updated, _ = m.Update(awaitFired(t, fired))
+		m = updated.(model)
+		if data, err := os.ReadFile(filepath.Join(dir, "note.txt")); err != nil || string(data) != "hola" {
+			t.Errorf("err %v data %q", err, data)
+		}
+		if m.uiOpen != id {
+			t.Errorf("the interface's dialog closed after the answer: %d", m.uiOpen)
+		}
+	})
+
+	t.Run("FA-10 an event arriving while the script waits keeps its turn, not lost", func(t *testing.T) {
+		m, uis, id, dir := fsAskModel(t)
+		m, cmd := fsAskDialog(t, m)
+		fired := offLoop(t, cmd)
+		deadline := time.Now().Add(5 * time.Second)
+		for len(uis.FsPending()) == 0 {
+			if time.Now().After(deadline) {
+				t.Fatal("the script's ask never waited")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+
+		// A second click while the script waits is kept for its turn: not
+		// run over the first, and not lost.
+		updated, now := m.uiFire(id, "go", "click")
+		m = updated.(model)
+		if now != nil {
+			t.Error("a second script started while the first waits")
+		}
+
+		updated, _ = m.Update(uiChangedMsg{})
+		m = updated.(model)
+		m = chooseFsAsk(t, m, 0)
+		updated, second := m.Update(awaitFired(t, fired))
+		m = updated.(model)
+		if second == nil {
+			t.Fatal("the event kept for its turn never ran")
+		}
+		updated, _ = m.Update(awaitFired(t, offLoop(t, second)))
+		m = updated.(model)
+		if _, err := os.ReadFile(filepath.Join(dir, "note.txt")); err != nil {
+			t.Errorf("err %v", err)
+		}
+		if len(uis.FsPending()) != 0 || m.popup != nil {
+			t.Errorf("pending %d popup %v", len(uis.FsPending()), m.popup)
 		}
 	})
 }

@@ -102,9 +102,9 @@ func TestPluginDialogs(t *testing.T) {
 		id := m.uiOpen
 
 		updated, cmd := m.uiFire(id, "cancel", "click")
-		deliver(updated.(model), cmd, 2)
+		closed := deliver(updated.(model), cmd, 2)
 
-		if _, open := updated.(model).session.Plugins.Dialogs().Get(id); open || updated.(model).uiOpen != 0 {
+		if _, open := closed.session.Plugins.Dialogs().Get(id); open || closed.uiOpen != 0 {
 			t.Error("the dialog is still there, hidden for good")
 		}
 	})

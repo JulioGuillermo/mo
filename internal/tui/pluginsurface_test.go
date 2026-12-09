@@ -93,8 +93,8 @@ end }`)
 		m = updated.(model)
 
 		frame, ok := m.uiFrame()
-		updated, _ = m.uiFire(m.uiOpen, "ok", "click")
-		m = updated.(model)
+		updated, cmd := m.uiFire(m.uiOpen, "ok", "click")
+		m = deliver(updated.(model), cmd, 3)
 
 		if !ok || !strings.Contains(ansi.Strip(frame.lines[0]), "Board") || !strings.Contains(ansi.Strip(frame.lines[0]), "demo ·") {
 			t.Fatalf("frame:\n%s", ansi.Strip(strings.Join(frame.lines, "\n")))
