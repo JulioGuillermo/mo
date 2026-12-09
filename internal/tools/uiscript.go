@@ -32,8 +32,8 @@ type uiScript struct {
 }
 
 // loadScript runs an interface's script in a new sandbox, its state as the
-// interface kept it.
-func loadScript(ui *UI) (*uiScript, error) {
+// interface kept it. workDir is where relative paths start.
+func loadScript(ui *UI, workDir string) (*uiScript, error) {
 	state := lua.NewState(lua.Options{SkipOpenLibs: true})
 	luabox.Sandbox(state)
 	script := &uiScript{state: state, ui: ui}
@@ -52,6 +52,7 @@ func loadScript(ui *UI) (*uiScript, error) {
 		script.table.RawSetString("state", table)
 	}
 	state.SetGlobal("ui", script.table)
+	state.SetGlobal("fs", uiFS{workDir: workDir}.table(state))
 	ctx, cancel := context.WithTimeout(context.Background(), uiScriptLoadTimeout)
 	defer cancel()
 	state.SetContext(ctx)

@@ -352,6 +352,7 @@ type UIOutcome struct {
 type UIs struct {
 	mu           sync.Mutex
 	root         string
+	workDir      string
 	conversation string
 	uis          []*UI
 	events       []UIEvent
@@ -371,8 +372,10 @@ type UIs struct {
 	onChange func()
 }
 
-func NewUIs(root string) *UIs {
-	return &UIs{root: root}
+// NewUIs takes the session folder and the working directory, where the
+// interfaces' scripts start their relative paths.
+func NewUIs(root, workDir string) *UIs {
+	return &UIs{root: root, workDir: workDir}
 }
 
 // OnChange sets what is told when the model creates, updates or removes an
@@ -416,7 +419,7 @@ func (u *UIs) SetConversation(id string) {
 	for _, ui := range kept {
 		ui.Conversation = id
 		if ui.Script != "" {
-			if script, err := loadScript(ui); err == nil {
+			if script, err := loadScript(ui, u.workDir); err == nil {
 				ui.script = script
 			} else {
 				ui.Error = err.Error()
@@ -533,7 +536,7 @@ func (u *UIs) create(title, script string, tree UINode) (int, error) {
 		}
 	}
 	ui := &UI{ID: next, Title: title, Tree: tree, Script: script, Conversation: u.conversation, Version: 1}
-	if err := ui.startScript(); err != nil {
+	if err := ui.startScript(u.workDir); err != nil {
 		return 0, err
 	}
 	u.uis = append(u.uis, ui)
@@ -561,7 +564,7 @@ func (u *UIs) update(id int, title string, tree *UINode, script *string) error {
 		next.Script = *script
 	}
 	if tree != nil || script != nil {
-		if err := next.startScript(); err != nil {
+		if err := next.startScript(u.workDir); err != nil {
 			return err
 		}
 	}
@@ -574,8 +577,9 @@ func (u *UIs) update(id int, title string, tree *UINode, script *string) error {
 }
 
 // startScript runs the script anew, its state kept, after checking every
-// handler the tree names is one of its functions.
-func (ui *UI) startScript() error {
+// handler the tree names is one of its functions. workDir is where the
+// script's relative paths start.
+func (ui *UI) startScript(workDir string) error {
 	var names []string
 	collectHandlers(ui.Tree, &names)
 	if ui.Script == "" {
@@ -585,7 +589,7 @@ func (ui *UI) startScript() error {
 		ui.script = nil
 		return nil
 	}
-	script, err := loadScript(ui)
+	script, err := loadScript(ui, workDir)
 	if err != nil {
 		return err
 	}
@@ -790,6 +794,7 @@ remove   remove the interface, telling you
 <name>   call that function of the script
 A button without on_click notifies.`},
 	{"script", `Lua (base, table, string, math), run on the user's side. A function gets e.id, e.type (click|input|change), e.value; a click on an svg, e.x and e.y too.
+fs reads files without asking, relative paths from the working directory: fs.list(dir), fs.stat(path), fs.glob(pattern), fs.read(path) up to 1 MB; each answers nil and the reason when it failed.
 ui.set shows its change at once: updating the interface needs no notify. Let it tell you only what you must act on, usually once, with submit.
 ui.set(id, {text=..., ...})  change a node: text, label, value, options, min, max, step, svg, placeholder, title, fg, bg, border, bold, visible, disabled, width, height
 ui.get(id)                   a node's fields, and checked

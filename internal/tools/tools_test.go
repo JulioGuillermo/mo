@@ -53,7 +53,8 @@ import (
 
 func newEnv(t *testing.T) Env {
 	t.Helper()
-	return Env{WorkDir: t.TempDir(), Titles: NewTitles(), UIs: NewUIs(""), Agents: idleAgents{}, Parent: deafParent{}, Peers: peers.NewNode(t.TempDir()), Asides: NewAsides(), Todos: NewTodos()}
+	dir := t.TempDir()
+	return Env{WorkDir: dir, Titles: NewTitles(), UIs: NewUIs("", dir), Agents: idleAgents{}, Parent: deafParent{}, Peers: peers.NewNode(t.TempDir()), Asides: NewAsides(), Todos: NewTodos()}
 }
 
 // deafParent takes notes and does nothing with them.

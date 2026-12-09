@@ -26,9 +26,10 @@ import (
 
 func uiRegistry(t *testing.T) (*Registry, *UIs) {
 	t.Helper()
-	uis := NewUIs("")
+	dir := t.TempDir()
+	uis := NewUIs("", dir)
 	uis.SetConversation("c1")
-	return NewRegistry(Env{WorkDir: t.TempDir(), UIs: uis}, Options{}), uis
+	return NewRegistry(Env{WorkDir: dir, UIs: uis}, Options{}), uis
 }
 
 func TestUITool(t *testing.T) {
@@ -155,7 +156,7 @@ end`
 
 	t.Run("UI-06 interfaces are saved with the conversation and come back on resume, scripts and all", func(t *testing.T) {
 		root := t.TempDir()
-		before := NewUIs(root)
+		before := NewUIs(root, "")
 		before.SetConversation("c1")
 		if _, err := before.create("Sign up", script, signup); err != nil {
 			t.Fatal(err)
@@ -163,7 +164,7 @@ end`
 		before.SetValue(1, "email", "ana@x.io")
 		before.Fire(1, "email", "input")
 
-		after := NewUIs(root)
+		after := NewUIs(root, "")
 		after.SetConversation("c1")
 		ui, ok := after.Get(1)
 		after.SetValue(1, "email", "ana@y.io")

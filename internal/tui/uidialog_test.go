@@ -35,7 +35,7 @@ import (
 func uiModel(t *testing.T) (model, *tools.UIs) {
 	t.Helper()
 	m := sidebarModel(t, 140)
-	uis := tools.NewUIs("")
+	uis := tools.NewUIs("", "")
 	uis.SetConversation("c1")
 	m.session.Agent = &agent.Agent{Tools: tools.NewRegistry(tools.Env{WorkDir: t.TempDir(), Jobs: m.jobs(), UIs: uis}, tools.Options{})}
 	m.running = true
