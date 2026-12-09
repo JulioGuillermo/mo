@@ -794,7 +794,7 @@ remove   remove the interface, telling you
 <name>   call that function of the script
 A button without on_click notifies.`},
 	{"script", `Lua (base, table, string, math), run on the user's side. A function gets e.id, e.type (click|input|change), e.value; a click on an svg, e.x and e.y too.
-fs reads files without asking, relative paths from the working directory: fs.list(dir), fs.stat(path), fs.glob(pattern), fs.read(path) up to 1 MB; each answers nil and the reason when it failed.
+fs reads files without asking, relative paths from the working directory: fs.list(dir), fs.stat(path), fs.glob(pattern), fs.read(path) up to 50 MB, or fs.read(path, offset, length) for a chunk; each answers nil and the reason when it failed.
 ui.set shows its change at once: updating the interface needs no notify. Let it tell you only what you must act on, usually once, with submit.
 ui.set(id, {text=..., ...})  change a node: text, label, value, options, min, max, step, svg, placeholder, title, fg, bg, border, bold, visible, disabled, width, height
 ui.get(id)                   a node's fields, and checked

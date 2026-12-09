@@ -14,9 +14,9 @@ import (
 	lua "github.com/yuin/gopher-lua"
 )
 
-// uiFSReadMax is the largest file fs.read takes whole; a model's script
-// should not pull a whole disk file into its memory.
-const uiFSReadMax = 1 << 20
+// uiFSReadMax is the most fs.read gives in one call, whole or a chunk: a
+// model's script should not pull more than that into its memory at once.
+const uiFSReadMax = 50 << 20
 
 type uiFS struct{ workDir string }
 
@@ -99,20 +99,42 @@ func (f uiFS) glob(state *lua.LState) int {
 	return 1
 }
 
-// read gives a file's whole content, over uiFSReadMax refused.
+// read gives a file's content, whole up to uiFSReadMax, or a chunk of it:
+// fs.read(path, offset, length) gives up to length bytes from offset, and
+// at the end of the file whatever is left.
 func (f uiFS) read(state *lua.LState) int {
 	path := f.resolve(state.CheckString(1))
+	offset := state.OptInt64(2, 0)
+	whole := state.GetTop() < 3
+	length := state.OptInt64(3, uiFSReadMax)
+	if offset < 0 {
+		return fsFailed(state, fmt.Errorf("%s: offset cannot be negative", path))
+	}
+	if length <= 0 || length > uiFSReadMax {
+		return fsFailed(state, fmt.Errorf("%s: length is between 1 and %d bytes", path, uiFSReadMax))
+	}
 	file, err := os.Open(path)
 	if err != nil {
 		return fsFailed(state, err)
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, uiFSReadMax+1))
+	if offset > 0 {
+		if _, err := file.Seek(offset, io.SeekStart); err != nil {
+			return fsFailed(state, err)
+		}
+	}
+	// A whole read asks for one more byte, to tell a full file from one
+	// that goes on; a chunk may end short at the file's end.
+	limit := length
+	if whole {
+		limit++
+	}
+	data, err := io.ReadAll(io.LimitReader(file, limit))
 	if err != nil {
 		return fsFailed(state, err)
 	}
-	if len(data) > uiFSReadMax {
-		return fsFailed(state, fmt.Errorf("%s: over %d KB", path, uiFSReadMax>>10))
+	if whole && int64(len(data)) > uiFSReadMax {
+		return fsFailed(state, fmt.Errorf("%s: over %d MB, read it in chunks with fs.read(path, offset, length)", path, uiFSReadMax>>20))
 	}
 	state.Push(lua.LString(data))
 	return 1

@@ -6,8 +6,9 @@ package tools
 // | FS-02 | Error    | fs.list and fs.stat on a missing path answer nil and the reason          | P0       |
 // | FS-03 | Happy    | fs.glob lists the paths a pattern matches, sorted                        | P1       |
 // | FS-04 | Happy    | fs.read gives a file's content, relative paths from the working directory | P0       |
-// | FS-05 | Error    | fs.read refuses a file over 1 MB and a folder                            | P0       |
+// | FS-05 | Error    | fs.read refuses a file over 50 MB, a length over the cap and a folder   | P0       |
 // | FS-06 | Happy    | A script reads a file and shows it; a failing read reaches the model     | P0       |
+// | FS-07 | Happy    | fs.read takes a chunk: offset, length, and a short read at the end     | P0       |
 
 import (
 	"context"
@@ -114,15 +115,16 @@ func TestUIFS(t *testing.T) {
 		}
 	})
 
-	t.Run("FS-05 fs.read refuses a file over 1 MB and a folder", func(t *testing.T) {
+	t.Run("FS-05 fs.read refuses a file over 50 MB, a length over the cap and a folder", func(t *testing.T) {
 		dir := t.TempDir()
 		os.WriteFile(filepath.Join(dir, "big.txt"), make([]byte, uiFSReadMax+1), 0o644)
 		os.Mkdir(filepath.Join(dir, "sub"), 0o755)
 		state := fsState(t, dir)
 
 		for expr, want := range map[string]string{
-			`fs.read("big.txt")`: "over 1024 KB",
-			`fs.read("sub")`:     "is a directory",
+			`fs.read("big.txt")`:              "over 50 MB",
+			`fs.read("big.txt", 0, 52428801)`: "length is between 1",
+			`fs.read("sub")`:                  "is a directory",
 		} {
 			answers := fsCall(t, state, expr)
 			if len(answers) != 2 || answers[0] != nil || !strings.Contains(answers[1].(string), want) {
@@ -162,6 +164,28 @@ end`
 		})})
 		if !isError || !strings.Contains(updated, "no such file") {
 			t.Errorf("update with a failing read: isError = %v output = %q", isError, updated)
+		}
+	})
+
+	t.Run("FS-07 fs.read takes a chunk: offset, length, and a short read at the end", func(t *testing.T) {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "digits.txt"), []byte("0123456789"), 0o644)
+		state := fsState(t, dir)
+
+		for expr, want := range map[string]string{
+			`fs.read("digits.txt")`:        "0123456789",
+			`fs.read("digits.txt", 2, 3)`:  "234",
+			`fs.read("digits.txt", 8, 10)`: "89",
+			`fs.read("digits.txt", 20, 3)`: "",
+		} {
+			answers := fsCall(t, state, expr)
+			if len(answers) != 1 || answers[0] != want {
+				t.Errorf("%s = %+v, want %q", expr, answers, want)
+			}
+		}
+		answers := fsCall(t, state, `fs.read("digits.txt", -1, 3)`)
+		if len(answers) != 2 || !strings.Contains(answers[1].(string), "negative") {
+			t.Errorf("negative offset = %+v", answers)
 		}
 	})
 }
