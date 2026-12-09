@@ -18,16 +18,22 @@ import (
 // model's script should not pull more than that into its memory at once.
 const uiFSReadMax = 50 << 20
 
-type uiFS struct{ workDir string }
+type uiFS struct {
+	workDir string
+	// watchFn starts the watching of a path for the interface the fs
+	// belongs to; a fs without one cannot watch.
+	watchFn func(path, handler string) error
+}
 
 // table is the fs a script sees, each function taking paths and answering
 // nil and the reason when it did not work.
 func (f uiFS) table(state *lua.LState) *lua.LTable {
 	functions := map[string]lua.LGFunction{
-		"list": f.list,
-		"stat": f.stat,
-		"glob": f.glob,
-		"read": f.read,
+		"list":  f.list,
+		"stat":  f.stat,
+		"glob":  f.glob,
+		"read":  f.read,
+		"watch": f.watch,
 	}
 	table := state.NewTable()
 	for name, function := range functions {
@@ -96,6 +102,24 @@ func (f uiFS) glob(state *lua.LState) int {
 		list.Append(lua.LString(match))
 	}
 	state.Push(list)
+	return 1
+}
+
+// watch starts watching a path, a file or a folder's entries, its changes
+// going to a function of the script: fs.watch(path, "onchange").
+func (f uiFS) watch(state *lua.LState) int {
+	path := f.resolve(state.CheckString(1))
+	handler := state.CheckString(2)
+	if handler == "" {
+		return fsFailed(state, fmt.Errorf("fs.watch: name the function to call, as fs.watch(%q, \"onchange\")", path))
+	}
+	if f.watchFn == nil {
+		return fsFailed(state, fmt.Errorf("%s: watching is not available here", path))
+	}
+	if err := f.watchFn(path, handler); err != nil {
+		return fsFailed(state, err)
+	}
+	state.Push(lua.LBool(true))
 	return 1
 }
 

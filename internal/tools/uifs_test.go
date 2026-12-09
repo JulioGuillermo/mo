@@ -9,6 +9,10 @@ package tools
 // | FS-05 | Error    | fs.read refuses a file over 50 MB, a length over the cap and a folder   | P0       |
 // | FS-06 | Happy    | A script reads a file and shows it; a failing read reaches the model     | P0       |
 // | FS-07 | Happy    | fs.read takes a chunk: offset, length, and a short read at the end     | P0       |
+// | FS-08 | Happy    | fs.watch delivers a write to the function it names                     | P0       |
+// | FS-09 | Happy    | fs.watch on a folder tells the create of an entry                      | P0       |
+// | FS-10 | Error    | fs.watch refuses a missing path and a function the script lacks        | P0       |
+// | FS-11 | Happy    | updating a script watches afresh, and removing stops the watching      | P0       |
 
 import (
 	"context"
@@ -17,6 +21,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	lua "github.com/yuin/gopher-lua"
 
@@ -50,6 +55,45 @@ func fsCall(t *testing.T, state *lua.LState, expr string) []any {
 	}
 	state.SetTop(0)
 	return answers
+}
+
+// fsWatchUI creates an interface with a script in a folder, to watch.
+func fsWatchUI(t *testing.T, dir, script string) (*UIs, *UI) {
+	t.Helper()
+	uis := NewUIs("", dir)
+	uis.SetConversation("c1")
+	tree := UINode{Type: UIPanel, Children: []UINode{{ID: "label", Type: UILabel, Text: "0"}}}
+	id, err := uis.create("watch", script, tree)
+	if err != nil {
+		t.Fatalf("create: %s", err)
+	}
+	return uis, fsLive(uis, id)
+}
+
+// fsLive finds an interface as the manager keeps it, not a copy.
+func fsLive(uis *UIs, id int) *UI {
+	uis.mu.Lock()
+	defer uis.mu.Unlock()
+	return uis.uiOf(id, "c1")
+}
+
+// fsLabel reads a label's text under the lock, as the pump writes it.
+func fsLabel(uis *UIs, ui *UI) string {
+	uis.mu.Lock()
+	defer uis.mu.Unlock()
+	node, _ := findUINode(ui.Shown(), "label")
+	return node.Text
+}
+
+// waitFS waits for what to come, the pump taking its time.
+func waitFS(t *testing.T, what string, ready func() bool) {
+	t.Helper()
+	for deadline := time.Now().Add(3 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if ready() {
+			return
+		}
+	}
+	t.Fatalf("timed out waiting for %s", what)
 }
 
 func uiFSRegistry(t *testing.T) (*Registry, *UIs, string) {
@@ -186,6 +230,70 @@ end`
 		answers := fsCall(t, state, `fs.read("digits.txt", -1, 3)`)
 		if len(answers) != 2 || !strings.Contains(answers[1].(string), "negative") {
 			t.Errorf("negative offset = %+v", answers)
+		}
+	})
+
+	t.Run("FS-08 fs.watch delivers a write to the function it names", func(t *testing.T) {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "log.txt"), []byte("a"), 0o644)
+		uis, ui := fsWatchUI(t, dir, `fs.watch("log.txt", "onchange")
+function onchange(e)
+	ui.set("label", {text = e.op})
+end`)
+		os.WriteFile(filepath.Join(dir, "log.txt"), []byte("ab"), 0o644)
+		waitFS(t, "the write", func() bool { return fsLabel(uis, ui) == "write" })
+	})
+
+	t.Run("FS-09 fs.watch on a folder tells the create of an entry", func(t *testing.T) {
+		dir := t.TempDir()
+		uis, ui := fsWatchUI(t, dir, `local seen = {}
+fs.watch(".", "onchange")
+function onchange(e)
+	table.insert(seen, e.op)
+	ui.set("label", {text = table.concat(seen, ",")})
+end`)
+		os.WriteFile(filepath.Join(dir, "new.txt"), []byte("x"), 0o644)
+		waitFS(t, "the create", func() bool { return strings.Contains(fsLabel(uis, ui), "create") })
+	})
+
+	t.Run("FS-10 fs.watch refuses a missing path and a function the script lacks", func(t *testing.T) {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "log.txt"), []byte("a"), 0o644)
+		uis := NewUIs("", dir)
+		uis.SetConversation("c1")
+		tree := UINode{Type: UIPanel, Children: []UINode{{ID: "label", Type: UILabel}}}
+		for script, want := range map[string]string{
+			`function f() end local ok, why = fs.watch("missing.txt", "f") if not ok then error(why) end`: "no such file",
+			`fs.watch("log.txt", "nope")`: "defines no function",
+		} {
+			if _, err := uis.create("watch", script, tree); err == nil || !strings.Contains(err.Error(), want) {
+				t.Errorf("create with %q: err = %v, want %q", script, err, want)
+			}
+		}
+	})
+
+	t.Run("FS-11 updating a script watches afresh, and removing stops it", func(t *testing.T) {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "log.txt"), []byte("a"), 0o644)
+		old := `fs.watch("log.txt", "onchange")
+function onchange(e)
+	ui.set("label", {text = "old"})
+end`
+		fresh := `fs.watch("log.txt", "onchange")
+function onchange(e)
+	ui.set("label", {text = "new"})
+end`
+		uis, ui := fsWatchUI(t, dir, old)
+		if err := uis.update(ui.ID, "", nil, &fresh); err != nil {
+			t.Fatalf("update: %s", err)
+		}
+		os.WriteFile(filepath.Join(dir, "log.txt"), []byte("ab"), 0o644)
+		waitFS(t, "the new function", func() bool { return fsLabel(uis, ui) == "new" })
+		if err := uis.Remove(ui.ID); err != nil {
+			t.Fatalf("remove: %s", err)
+		}
+		if len(uis.fsWatches) != 0 {
+			t.Errorf("fsWatches after remove = %+v", uis.fsWatches)
 		}
 	})
 }

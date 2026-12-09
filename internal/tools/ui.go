@@ -13,7 +13,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
+	fsnotify "github.com/fsnotify/fsnotify"
 	lua "github.com/yuin/gopher-lua"
 
 	"github.com/jg/mo/internal/sessions"
@@ -298,6 +300,9 @@ type UIEvent struct {
 	// X and Y are where an svg was clicked, in its own units, when At.
 	X, Y float64
 	At   bool
+	// Path and Op tell what changed in a file, for Event "fs".
+	Path string
+	Op   string
 	conv string
 }
 
@@ -317,9 +322,13 @@ func (e UIEvent) Note() string {
 		fmt.Fprintf(&b, "its script failed on %s %s: %s", e.Event, e.Element, e.Value)
 		return b.String()
 	default:
-		fmt.Fprintf(&b, "%s on %s", e.Event, e.Element)
-		if e.Value != "" {
-			fmt.Fprintf(&b, ", value %q", e.Value)
+		if e.Event == "fs" {
+			fmt.Fprintf(&b, "%s of %s", e.Op, e.Path)
+		} else {
+			fmt.Fprintf(&b, "%s on %s", e.Event, e.Element)
+			if e.Value != "" {
+				fmt.Fprintf(&b, ", value %q", e.Value)
+			}
 		}
 	}
 	if len(e.Values) > 0 {
@@ -370,12 +379,52 @@ type UIs struct {
 	lastID   int
 	deliver  chan UIEvent
 	onChange func()
+	// fsWatches holds the file watching of each interface; pumping tells
+	// whether the pump runs.
+	fsWatches map[fsKey]*fsChanges
+	pumping   bool
 }
 
 // NewUIs takes the session folder and the working directory, where the
 // interfaces' scripts start their relative paths.
 func NewUIs(root, workDir string) *UIs {
 	return &UIs{root: root, workDir: workDir}
+}
+
+const (
+	// fsPumpInterval is how often the pump looks for file changes to
+	// deliver to their functions.
+	fsPumpInterval = 150 * time.Millisecond
+	// fsPumpBatch is how many changes one pump run delivers.
+	fsPumpBatch = 16
+	// fsQueueMax is how many changes one interface keeps waiting; over
+	// it the oldest are dropped.
+	fsQueueMax = 256
+)
+
+// fsKey names an interface's watching: its conversation and its number.
+type fsKey struct {
+	conv string
+	id   int
+}
+
+// fsWatch is a path a script watches and the function its changes go to.
+type fsWatch struct {
+	path    string
+	handler string
+}
+
+// fsChange is one file change waiting for the pump.
+type fsChange struct {
+	path, op, handler string
+}
+
+// fsChanges is one interface's watching: the fsnotify watcher, the paths
+// watched, and the changes waiting for the pump.
+type fsChanges struct {
+	notify  *fsnotify.Watcher
+	watches []fsWatch
+	queue   []fsChange
 }
 
 // OnChange sets what is told when the model creates, updates or removes an
@@ -393,6 +442,148 @@ func (u *UIs) changed() {
 	if notify != nil {
 		notify()
 	}
+}
+
+// addWatch starts watching a path for an interface, its changes going to a
+// function of its script; the function is checked when the script loads.
+// The lock is held, as it is for every script that runs.
+func (u *UIs) addWatch(ui *UI, path, handler string) error {
+	key := fsKey{conv: ui.Conversation, id: ui.ID}
+	set := u.fsWatches[key]
+	created := set == nil
+	if created {
+		notify, err := fsnotify.NewWatcher()
+		if err != nil {
+			return err
+		}
+		set = &fsChanges{notify: notify}
+	}
+	if err := set.notify.Add(path); err != nil {
+		if created {
+			set.notify.Close()
+		}
+		return err
+	}
+	if created {
+		if u.fsWatches == nil {
+			u.fsWatches = map[fsKey]*fsChanges{}
+		}
+		u.fsWatches[key] = set
+		go u.watchEvents(key, set)
+	}
+	for _, watch := range set.watches {
+		if watch.path == path && watch.handler == handler {
+			return nil
+		}
+	}
+	set.watches = append(set.watches, fsWatch{path: path, handler: handler})
+	u.startPump()
+	return nil
+}
+
+// watchEvents moves fsnotify's reports into the queue the pump drains.
+func (u *UIs) watchEvents(key fsKey, set *fsChanges) {
+	for event := range set.notify.Events {
+		op := fsOpName(event.Op)
+		u.mu.Lock()
+		for _, watch := range set.watches {
+			if event.Name == watch.path || filepath.Dir(event.Name) == watch.path {
+				if len(set.queue) >= fsQueueMax {
+					set.queue = set.queue[1:]
+				}
+				set.queue = append(set.queue, fsChange{path: event.Name, op: op, handler: watch.handler})
+			}
+		}
+		u.mu.Unlock()
+	}
+}
+
+// fsOpName names an fsnotify operation the way fs.watch tells it.
+func fsOpName(op fsnotify.Op) string {
+	switch {
+	case op&fsnotify.Create != 0:
+		return "create"
+	case op&fsnotify.Write != 0:
+		return "write"
+	case op&fsnotify.Remove != 0:
+		return "remove"
+	case op&fsnotify.Rename != 0:
+		return "rename"
+	case op&fsnotify.Chmod != 0:
+		return "chmod"
+	}
+	return "change"
+}
+
+// startPump starts the pump when it does not run; the lock is held.
+func (u *UIs) startPump() {
+	if u.pumping {
+		return
+	}
+	u.pumping = true
+	go func() {
+		tick := time.NewTicker(fsPumpInterval)
+		defer tick.Stop()
+		for range tick.C {
+			u.mu.Lock()
+			if len(u.fsWatches) == 0 {
+				u.pumping = false
+				u.mu.Unlock()
+				return
+			}
+			u.pumpFS()
+			u.mu.Unlock()
+		}
+	}()
+}
+
+// pumpFS gives the waiting file changes to their functions, a few per run;
+// the lock is held.
+func (u *UIs) pumpFS() {
+	remaining := fsPumpBatch
+	for key, set := range u.fsWatches {
+		for len(set.queue) > 0 && remaining > 0 {
+			change := set.queue[0]
+			set.queue = set.queue[1:]
+			remaining--
+			ui := u.uiOf(key.id, key.conv)
+			if ui == nil {
+				u.dropFSChanges(key)
+				break
+			}
+			event := UIEvent{UI: key.id, Title: ui.Title, Event: "fs", Path: change.path, Op: change.op, conv: key.conv}
+			outcome := u.runHandler(ui, event, change.handler)
+			if outcome.Removed {
+				u.uis = slices.DeleteFunc(u.uis, func(each *UI) bool { return each == ui })
+				u.dropFSChanges(key)
+				break
+			}
+		}
+	}
+	if remaining < fsPumpBatch {
+		u.save()
+	}
+}
+
+// dropFSChanges stops watching for an interface and forgets its changes;
+// the lock is held.
+func (u *UIs) dropFSChanges(key fsKey) {
+	set := u.fsWatches[key]
+	if set == nil {
+		return
+	}
+	delete(u.fsWatches, key)
+	set.notify.Close()
+}
+
+// uiOf finds an interface by its number in a conversation of its own.
+func (u *UIs) uiOf(id int, conv string) *UI {
+	for _, each := range u.uis {
+		if each.ID == id && each.Conversation == conv {
+			return each
+		}
+	}
+	return nil
 }
 
 // SetConversation names the conversation in progress, and brings back the
@@ -419,7 +610,7 @@ func (u *UIs) SetConversation(id string) {
 	for _, ui := range kept {
 		ui.Conversation = id
 		if ui.Script != "" {
-			if script, err := loadScript(ui, u.workDir); err == nil {
+			if script, err := u.loadScript(ui); err == nil {
 				ui.script = script
 			} else {
 				ui.Error = err.Error()
@@ -536,7 +727,7 @@ func (u *UIs) create(title, script string, tree UINode) (int, error) {
 		}
 	}
 	ui := &UI{ID: next, Title: title, Tree: tree, Script: script, Conversation: u.conversation, Version: 1}
-	if err := ui.startScript(u.workDir); err != nil {
+	if err := u.startScript(ui); err != nil {
 		return 0, err
 	}
 	u.uis = append(u.uis, ui)
@@ -564,7 +755,11 @@ func (u *UIs) update(id int, title string, tree *UINode, script *string) error {
 		next.Script = *script
 	}
 	if tree != nil || script != nil {
-		if err := next.startScript(u.workDir); err != nil {
+		if script != nil {
+			// The script runs anew, and watches afresh.
+			u.dropFSChanges(fsKey{conv: found.Conversation, id: found.ID})
+		}
+		if err := u.startScript(&next); err != nil {
 			return err
 		}
 	}
@@ -576,10 +771,9 @@ func (u *UIs) update(id int, title string, tree *UINode, script *string) error {
 	return nil
 }
 
-// startScript runs the script anew, its state kept, after checking every
-// handler the tree names is one of its functions. workDir is where the
-// script's relative paths start.
-func (ui *UI) startScript(workDir string) error {
+// startScript runs an interface's script anew, its state kept, after
+// checking every handler the tree names is one of its functions.
+func (u *UIs) startScript(ui *UI) error {
 	var names []string
 	collectHandlers(ui.Tree, &names)
 	if ui.Script == "" {
@@ -589,7 +783,7 @@ func (ui *UI) startScript(workDir string) error {
 		ui.script = nil
 		return nil
 	}
-	script, err := loadScript(ui, workDir)
+	script, err := u.loadScript(ui)
 	if err != nil {
 		return err
 	}
@@ -623,6 +817,7 @@ func (u *UIs) Remove(id int) error {
 		return fmt.Errorf("no UI %d", id)
 	}
 	u.uis = slices.DeleteFunc(u.uis, func(each *UI) bool { return each.Conversation == u.conversation && each.ID == id })
+	u.dropFSChanges(fsKey{conv: u.conversation, id: id})
 	u.save()
 	return nil
 }
@@ -675,6 +870,7 @@ func (u *UIs) fire(id int, element, event string, at *[2]float64) UIOutcome {
 	}
 	if outcome.Removed {
 		u.uis = slices.DeleteFunc(u.uis, func(each *UI) bool { return each == ui })
+		u.dropFSChanges(fsKey{conv: ui.Conversation, id: ui.ID})
 	}
 	u.save()
 	return outcome
@@ -795,6 +991,7 @@ remove   remove the interface, telling you
 A button without on_click notifies.`},
 	{"script", `Lua (base, table, string, math), run on the user's side. A function gets e.id, e.type (click|input|change), e.value; a click on an svg, e.x and e.y too.
 fs reads files without asking, relative paths from the working directory: fs.list(dir), fs.stat(path), fs.glob(pattern), fs.read(path) up to 50 MB, or fs.read(path, offset, length) for a chunk; each answers nil and the reason when it failed.
+fs.watch(path, name) calls name on changes of a file or of the entries of a folder: e.type is "fs", with e.path and e.op (create|write|remove|rename|chmod).
 ui.set shows its change at once: updating the interface needs no notify. Let it tell you only what you must act on, usually once, with submit.
 ui.set(id, {text=..., ...})  change a node: text, label, value, options, min, max, step, svg, placeholder, title, fg, bg, border, bold, visible, disabled, width, height
 ui.get(id)                   a node's fields, and checked
