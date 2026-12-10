@@ -32,9 +32,9 @@ type uiScript struct {
 	// busy tells a handler runs, perhaps waiting for a permission answer;
 	// the pump and the user's clicks keep off it while it does.
 	busy bool
-	// permDeadline cancels the deadline the script gets once a permission
-	// wait is over, so an event ends without one of them hanging over it.
-	permDeadline context.CancelFunc
+	// deadlineCancel cancels the deadline now set on the script, so an
+	// event ends without one hanging over it.
+	deadlineCancel context.CancelFunc
 }
 
 // loadScript runs an interface's script in a new sandbox, its state as the
@@ -44,11 +44,11 @@ func (u *UIs) loadScript(ui *UI) (*uiScript, error) {
 	state := lua.NewState(lua.Options{SkipOpenLibs: true})
 	luabox.Sandbox(state)
 	script := &uiScript{state: state, ui: ui}
-	// A script may ask while it loads (a top-level fs.write); whatever
-	// deadline that leaves, the loading ends without it.
+	// A script may ask while it loads (a top-level fs.write or sh.run);
+	// whatever deadline that leaves, the loading ends without it.
 	defer func() {
-		if script.permDeadline != nil {
-			script.permDeadline()
+		if script.deadlineCancel != nil {
+			script.deadlineCancel()
 		}
 	}()
 	script.table = state.NewTable()
@@ -71,19 +71,30 @@ func (u *UIs) loadScript(ui *UI) (*uiScript, error) {
 	}, permFn: func(kind, path string) error {
 		allowed, err := u.fsPermission(ui, kind, path)
 		// The wait for the answer is the user's time, not the event's:
-		// once the answer comes the script gets its deadline again, so an
-		// answer that came late does not find the script's time run out.
-		if script.permDeadline != nil {
-			script.permDeadline()
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), uiScriptEventTimeout)
-		script.permDeadline = cancel
-		script.state.SetContext(ctx)
+		// once the answer comes the script gets its deadline again.
+		script.renewDeadline()
 		if !allowed && err == nil {
 			err = fmt.Errorf("the user denied %s of %s", kind, path)
 		}
 		return err
 	}}.table(state))
+	state.SetGlobal("sh", uiSh{
+		permFn: func(cmd string) error {
+			return u.execPermission(ui, cmd)
+		},
+		runFn: func(cmd string, timeout time.Duration) (shRun, error) {
+			// The command runs with no lock held, for it can take the
+			// timeout to end; while it does the pump and the user's
+			// clicks keep off this script, and the rest of mo goes on.
+			u.mu.Unlock()
+			result, err := runScriptCommand(u.workDir, cmd, timeout)
+			u.mu.Lock()
+			// The command's time was not the event's either: once it
+			// ends the script gets its deadline again.
+			script.renewDeadline()
+			return result, err
+		},
+	}.table(state))
 	ctx, cancel := context.WithTimeout(context.Background(), uiScriptLoadTimeout)
 	defer cancel()
 	state.SetContext(ctx)
@@ -104,6 +115,18 @@ func (u *UIs) loadScript(ui *UI) (*uiScript, error) {
 		}
 	}
 	return script, nil
+}
+
+// renewDeadline gives the script its event time again, once a wait of
+// the user's own is over — a permission answer or a command that ran —
+// so a wait that took long does not find the script's time run out.
+func (s *uiScript) renewDeadline() {
+	if s.deadlineCancel != nil {
+		s.deadlineCancel()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), uiScriptEventTimeout)
+	s.deadlineCancel = cancel
+	s.state.SetContext(ctx)
 }
 
 // runHandler calls a function of the interface's script for an event; the
@@ -128,9 +151,9 @@ func (u *UIs) runHandler(ui *UI, base UIEvent, handler string) UIOutcome {
 	script.busy = true
 	defer func() {
 		script.busy = false
-		if script.permDeadline != nil {
-			script.permDeadline()
-			script.permDeadline = nil
+		if script.deadlineCancel != nil {
+			script.deadlineCancel()
+			script.deadlineCancel = nil
 		}
 	}()
 	event := script.state.NewTable()
