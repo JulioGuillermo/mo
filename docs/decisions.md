@@ -1266,6 +1266,20 @@
   decisions to turn each one around, so the user can decide before anything asks. A denial is
   kept as a denial: the next ask for the path is refused at once and the script hears why. What
   the user answered reaches the model only as the script tells it, never on the answer's own.
+- Scripts run commands with `sh.run`, which blocks and gives `{code, out, err}`: what the command
+  printed on each stream, kept whole, and its exit code, 124 when it outlived the timeout and was
+  killed; the timeout is 30 seconds by default and 10 minutes at most, and the script's
+  `{timeout = 60}` option sets it under the cap. A command runs at once when every part of it is
+  covered by the interface's rules, written as the agent's command rules are and kept with the
+  interface, in `uis.json`; one that does not parse asks as a whole, and a part that writes a file
+  or runs code mo cannot read asks every time, as a rule alone never lets it through.
+- The question shows the command highlighted and the parts no rule covers, and is answered allow,
+  deny, or allow keeping rules to edit, one per line, as the agent's rules are edited. The rules
+  stay with the interface, so the commands they cover run without asking from then on; allowing
+  without keeping a rule lets this one through only. A denial is kept as the command itself: the
+  next run of it is refused at once, without asking, and the script hears why. The wait for the
+  answer is the script's working time, given again once the answer arrives and once the command
+  has run, so neither a slow answer nor a long command kills it.
 
 ## /view
 
