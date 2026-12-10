@@ -187,7 +187,7 @@ func (m model) openFsAsk(ask tools.FsAsk) (tea.Model, tea.Cmd) {
 func (m model) answerFsAsk(ask tools.FsAsk, allow bool) (tea.Model, tea.Cmd) {
 	m.fsAskQ().open = 0
 	uis := m.uis()
-	if uis == nil || !uis.FsAnswer(ask.ID, allow) {
+	if uis == nil || !uis.FsAnswer(ask.ID, allow, "") {
 		return m.emit(m.printer.Note("that permission ask is gone"))
 	}
 	verb := "allowed"

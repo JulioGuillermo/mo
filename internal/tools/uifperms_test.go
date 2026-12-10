@@ -48,7 +48,7 @@ func permAsk(t *testing.T, uis *UIs, ui *UI, kind, path string, allow bool) perm
 	t.Helper()
 	answered := permPause(t, uis, ui, kind, path)
 	ask := uis.FsPending()[0]
-	if !uis.FsAnswer(ask.ID, allow) {
+	if !uis.FsAnswer(ask.ID, allow, "") {
 		t.Fatalf("FsAnswer refused the ask for %s of %s", kind, path)
 	}
 	select {
@@ -86,7 +86,7 @@ func TestUIFsPerms(t *testing.T) {
 		if ask.ID == 0 || ask.UI != ui.ID || ask.Conv != "c1" || ask.Kind != fsPermEdit || ask.Path != path {
 			t.Errorf("pending ask = %+v", ask)
 		}
-		if !uis.FsAnswer(ask.ID, true) {
+		if !uis.FsAnswer(ask.ID, true, "") {
 			t.Fatalf("FsAnswer refused ask %d", ask.ID)
 		}
 		select {
@@ -155,7 +155,7 @@ func TestUIFsPerms(t *testing.T) {
 	t.Run("PERM-04 FsAnswer on a number no ask waits by answers false", func(t *testing.T) {
 		uis, ui := permUI(t)
 		path := filepath.Join(uis.workDir, "note.txt")
-		if uis.FsAnswer(999, true) {
+		if uis.FsAnswer(999, true, "") {
 			t.Error("FsAnswer answered an ask that does not wait")
 		}
 
@@ -163,7 +163,7 @@ func TestUIFsPerms(t *testing.T) {
 		if !result.allow || result.err != nil {
 			t.Fatalf("fsPermission = %+v", result)
 		}
-		if uis.FsAnswer(result.id, true) {
+		if uis.FsAnswer(result.id, true, "") {
 			t.Error("FsAnswer answered an ask already answered")
 		}
 	})
@@ -262,7 +262,7 @@ end`
 		// must not find the script's time expired.
 		time.Sleep(uiScriptEventTimeout + 200*time.Millisecond)
 		ask := uis.FsPending()[0]
-		if !uis.FsAnswer(ask.ID, true) {
+		if !uis.FsAnswer(ask.ID, true, "") {
 			t.Fatalf("FsAnswer refused the ask")
 		}
 		<-done

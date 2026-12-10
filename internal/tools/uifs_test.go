@@ -476,7 +476,7 @@ end`
 		if ask.UI != 1 || ask.Kind != fsPermEdit || ask.Path != filepath.Join(dir, "note.txt") {
 			t.Errorf("ask = %+v, want UI 1 edit of %s", ask, filepath.Join(dir, "note.txt"))
 		}
-		if !uis.FsAnswer(ask.ID, true) {
+		if !uis.FsAnswer(ask.ID, true, "") {
 			t.Fatalf("FsAnswer refused the ask")
 		}
 		<-done

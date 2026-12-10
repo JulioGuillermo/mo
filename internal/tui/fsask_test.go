@@ -295,7 +295,7 @@ func TestFsAsks(t *testing.T) {
 			t.Fatalf("no question:\n%s", shown(m))
 		}
 		ask := uis.FsPending()[0]
-		if !uis.FsAnswer(ask.ID, true) {
+		if !uis.FsAnswer(ask.ID, true, "") {
 			t.Fatal("FsAnswer refused the ask")
 		}
 		<-done
