@@ -176,7 +176,7 @@ func TestUIExecPermission(t *testing.T) {
 		uis.mu.Unlock()
 		answered := execPause(t, uis, ui, "ls /a && rm /b")
 		ask := uis.FsPending()[0]
-		if ask.Kind != execPerm || ask.Command != "ls /a && rm /b" || !slices.Equal(ask.Parts, []string{"rm /b"}) {
+		if ask.Kind != ExecPerm || ask.Command != "ls /a && rm /b" || !slices.Equal(ask.Parts, []string{"rm /b"}) {
 			t.Errorf("pending ask = %+v", ask)
 		}
 		if !uis.FsAnswer(ask.ID, true, "rm /b") {

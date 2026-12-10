@@ -9,6 +9,8 @@ import (
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
+
+	"github.com/jg/mo/internal/tools"
 )
 
 const (
@@ -46,6 +48,9 @@ type popup struct {
 	peer   bool
 	plugin bool
 	fsAsk  bool
+	// command, when set, is the command of a script's exec ask, shown
+	// highlighted between the description and the options.
+	command string
 	// dismiss, when set, runs when the popup closes without a choice.
 	dismiss func(m model) (tea.Model, tea.Cmd)
 }
@@ -88,6 +93,25 @@ func (m model) popupLayout() popupBox {
 		}
 		for _, line := range described {
 			body = append(body, dimStyle.Render(ansi.Truncate(line, width, "…")))
+		}
+	}
+	if p.command != "" {
+		if p.description != "" {
+			body = append(body, "")
+		}
+		dark := m.printer == nil || m.printer.isDark()
+		colors := dialogPalette(dark)
+		band := lipgloss.NewStyle().Background(colors.command)
+		shown := highlightLines(p.command, tools.CurrentShell().Language, width-2, colors.command, dark)
+		goes := len(shown) > 8
+		if goes {
+			shown = shown[:8:8]
+		}
+		for _, line := range shown {
+			body = append(body, band.Render(" ")+line+band.Render(strings.Repeat(" ", max(width-1-ansi.StringWidth(line), 0))))
+		}
+		if goes {
+			body = append(body, dimStyle.Render("  … the command goes on"))
 		}
 	}
 	body = append(body, "")

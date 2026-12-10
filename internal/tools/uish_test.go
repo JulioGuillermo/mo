@@ -133,7 +133,7 @@ end`)
 		}()
 		waitFS(t, "the ask", func() bool { return len(uis.FsPending()) > 0 })
 		ask := uis.FsPending()[0]
-		if ask.Kind != execPerm || ask.Command != "printf hi" {
+		if ask.Kind != ExecPerm || ask.Command != "printf hi" {
 			t.Errorf("pending ask = %+v", ask)
 		}
 		if !uis.FsAnswer(ask.ID, true, "printf *") {

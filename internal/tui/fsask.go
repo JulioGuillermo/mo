@@ -2,11 +2,13 @@ package tui
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 
+	"github.com/jg/mo/internal/config"
 	"github.com/jg/mo/internal/tools"
 )
 
@@ -152,11 +154,26 @@ func fsAskPresent(pending []tools.FsAsk, id int) bool {
 }
 
 // openFsAsk shows the question about one waiting ask: what the script wants
-// to do, and whether to let it. The choice is kept for that path, as the
-// interfaces do.
+// to do, and whether to let it. An fs ask keeps its choice for that path;
+// an exec one shows the command highlighted and may keep a rule that lets
+// it through from now on.
 func (m model) openFsAsk(ask tools.FsAsk) (tea.Model, tea.Cmd) {
 	m.fsAskQ().open = ask.ID
 	description := ask.Path + " · its script waits for your answer; the choice is kept for this path."
+	options := []huh.Option[string]{
+		huh.NewOption("allow it", "allow"),
+		huh.NewOption("deny it", "deny"),
+	}
+	command := ""
+	if ask.Kind == tools.ExecPerm {
+		description = "its script waits for your answer; a rule lets the command through from now on, a denial keeps it out."
+		command = ask.Command
+		options = []huh.Option[string]{
+			huh.NewOption("allow it", "allow"),
+			huh.NewOption("allow it, keeping a rule…", "rule"),
+			huh.NewOption("deny it", "deny"),
+		}
+	}
 	if uis := m.uis(); uis != nil {
 		if more := len(uis.FsPending()) - 1; more > 0 {
 			description += fmt.Sprintf(" %d more ask.", more)
@@ -165,13 +182,14 @@ func (m model) openFsAsk(ask tools.FsAsk) (tea.Model, tea.Cmd) {
 	m.popup = &popup{
 		title:       fmt.Sprintf("UI %d asks to %s", ask.UI, ask.Kind),
 		description: description,
-		options: []huh.Option[string]{
-			huh.NewOption("allow it", "allow"),
-			huh.NewOption("deny it", "deny"),
-		},
-		fsAsk: true,
+		options:     options,
+		command:     command,
+		fsAsk:       true,
 		do: func(m model, choice string) (tea.Model, tea.Cmd) {
-			return m.answerFsAsk(ask, choice == "allow")
+			if choice == "rule" {
+				return m.execRulesForm(ask)
+			}
+			return m.answerFsAsk(ask, choice == "allow", "")
 		},
 		dismiss: func(m model) (tea.Model, tea.Cmd) {
 			m.fsAskQ().postponed = true
@@ -182,19 +200,43 @@ func (m model) openFsAsk(ask tools.FsAsk) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// execRulesForm opens the parts of an exec ask no rule covers as rules to
+// edit, as the agent's rules are: put a * where any words may go, then
+// save to allow the command from now on. Going back reopens the question.
+func (m model) execRulesForm(ask tools.FsAsk) (tea.Model, tea.Cmd) {
+	text := strings.Join(ask.Parts, "\n")
+	form := newForm(huh.NewGroup(
+		huh.NewText().Title("Allow from now on").Description(ruleSyntax + "\n" + ruleSyntaxTip).
+			Lines(max(len(ask.Parts)+1, 3)).Validate(validRules).Value(&text),
+	).Title(fmt.Sprintf("Rules for UI %d", ask.UI)).WithShowHelp(false))
+	back := func(m model) (tea.Model, tea.Cmd) { return m.askFs(ask.UI) }
+	next := func(m model) (tea.Model, tea.Cmd) {
+		return m.answerFsAsk(ask, true, text)
+	}
+	return m.showSettings(&settingsScreen{form: form, layer: config.Config{}, next: next, back: back, help: rulesHelp})
+}
+
 // answerFsAsk gives the user's answer to the ask, then asks about the next
-// that waits.
-func (m model) answerFsAsk(ask tools.FsAsk, allow bool) (tea.Model, tea.Cmd) {
+// that waits. rule is what the user kept for an exec ask, one per line.
+func (m model) answerFsAsk(ask tools.FsAsk, allow bool, rule string) (tea.Model, tea.Cmd) {
 	m.fsAskQ().open = 0
 	uis := m.uis()
-	if uis == nil || !uis.FsAnswer(ask.ID, allow, "") {
+	if uis == nil || !uis.FsAnswer(ask.ID, allow, rule) {
 		return m.emit(m.printer.Note("that permission ask is gone"))
 	}
 	verb := "allowed"
 	if !allow {
 		verb = "denied"
 	}
-	shown, note := m.emit(m.printer.Note(fmt.Sprintf("UI %d %s %s of %s", ask.UI, verb, ask.Kind, ask.Path)))
+	subject := ask.Path
+	if ask.Kind == tools.ExecPerm {
+		subject = ask.Command
+	}
+	text := fmt.Sprintf("UI %d %s %s of %s", ask.UI, verb, ask.Kind, subject)
+	if rules := ruleLines(rule); len(rules) > 0 {
+		text += " · kept as rules: " + strings.Join(rules, " · ")
+	}
+	shown, note := m.emit(m.printer.Note(text))
 	m = shown.(model)
 	asked, more := m.askFs(0)
 	return asked, tea.Batch(note, more)

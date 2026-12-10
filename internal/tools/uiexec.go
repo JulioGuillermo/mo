@@ -15,8 +15,9 @@ import (
 	"github.com/jg/mo/internal/permissions"
 )
 
-// execPerm is the kind of a permission ask about a command.
-const execPerm = "exec"
+// ExecPerm is the kind of a permission ask about a command, for the
+// screens that answer them.
+const ExecPerm = "exec"
 
 // execPermission tells whether a script may run cmd, asking the user
 // when the interface keeps no rule covering every part of it. The lock
@@ -64,7 +65,7 @@ func (u *UIs) execPermission(ui *UI, cmd string) error {
 	for _, part := range unknown {
 		texts = append(texts, part.Text)
 	}
-	reply := u.askUser(FsAsk{UI: ui.ID, Conv: ui.Conversation, Kind: execPerm, Command: text, Parts: texts})
+	reply := u.askUser(FsAsk{UI: ui.ID, Conv: ui.Conversation, Kind: ExecPerm, Command: text, Parts: texts})
 	if reply.err != nil {
 		return reply.err
 	}
