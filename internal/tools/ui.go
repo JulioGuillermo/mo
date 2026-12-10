@@ -244,6 +244,14 @@ type UI struct {
 	// by "edit:/abs/path" and "remove:/abs/path": true lets the operation
 	// on that path go, false keeps it from going.
 	Perms map[string]bool `json:"perms,omitempty"`
+	// ExecRules are the user's rules on the commands the script runs, in
+	// the language of the agent's command rules, where * stands for
+	// anything: a command every part of which a rule allows runs without
+	// asking. ExecDeny are exact commands the user denied: they fail at
+	// once, without asking again. Both are kept with the interface, as
+	// Perms are.
+	ExecRules []string `json:"exec_rules,omitempty"`
+	ExecDeny  []string `json:"exec_deny,omitempty"`
 	// Error is the script's last error, shown under the interface.
 	Error string `json:"error,omitempty"`
 	// Version counts the model's updates, Seen whether the user opened it
@@ -678,6 +686,8 @@ func (ui *UI) copied() UI {
 	out.Values = maps.Clone(ui.Values)
 	out.State = maps.Clone(ui.State)
 	out.Perms = maps.Clone(ui.Perms)
+	out.ExecRules = slices.Clone(ui.ExecRules)
+	out.ExecDeny = slices.Clone(ui.ExecDeny)
 	if ui.Changes != nil {
 		out.Changes = map[string]map[string]any{}
 		for id, props := range ui.Changes {
