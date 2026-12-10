@@ -21,6 +21,14 @@ const (
 // uiChangedMsg says the model created, updated or removed an interface.
 type uiChangedMsg struct{}
 
+// uiFiredMsg carries what an interface's script led to, once the script
+// has ended: the script runs off the screen's loop, as one waiting for a
+// file-system permission answer must not hold the loop while it waits.
+type uiFiredMsg struct {
+	ui      int
+	outcome tools.UIOutcome
+}
+
 // uiLive is where the focus is in an interface and how far it is
 // scrolled; what was typed is kept with the interface.
 type uiLive struct {
@@ -623,11 +631,49 @@ func (m model) leaveInput(ui tools.UI, from, to string) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// uiFire lets the interface do what an element names for an event, and
-// follows: a submitted or closed one hides, a removed one goes, and an
-// idle model gets a turn to hear what it was told.
+// uiFireReq is one event for an interface's script, waiting its turn:
+// only one script runs at a time, so the events that arrive while one
+// does keep the order they arrived in.
+type uiFireReq struct {
+	id      int
+	element string
+	event   string
+	x, y    float64
+	at      bool
+}
+
+// uiFire lets the interface do what an element names for an event; what
+// came of it is followed once the script has ended, off the loop.
 func (m model) uiFire(id int, element, event string) (tea.Model, tea.Cmd) {
-	return m.uiFollow(id, m.dialogUIs().Fire(id, element, event))
+	return m.uiFireAt(id, element, event, 0, 0, false)
+}
+
+// uiFireAt queues an event, carrying a point in the interface's own units
+// when it has one, and starts the queue's turn when no script runs.
+func (m model) uiFireAt(id int, element, event string, x, y float64, at bool) (tea.Model, tea.Cmd) {
+	m.uiFireQueue = append(m.uiFireQueue, uiFireReq{id: id, element: element, event: event, x: x, y: y, at: at})
+	return m.uiFireNext()
+}
+
+// uiFireNext starts the queued event whose turn it is, when no script
+// runs; what the script leads to comes back as a uiFiredMsg.
+func (m model) uiFireNext() (tea.Model, tea.Cmd) {
+	if m.uiFiring || len(m.uiFireQueue) == 0 {
+		return m, nil
+	}
+	req := m.uiFireQueue[0]
+	m.uiFireQueue = m.uiFireQueue[1:]
+	m.uiFiring = true
+	uis := m.dialogUIs()
+	return m, func() tea.Msg {
+		var outcome tools.UIOutcome
+		if req.at {
+			outcome = uis.FireAt(req.id, req.element, req.event, req.x, req.y)
+		} else {
+			outcome = uis.Fire(req.id, req.element, req.event)
+		}
+		return uiFiredMsg{ui: req.id, outcome: outcome}
+	}
 }
 
 // clickSVG tells an svg's on_click where it was clicked, in the svg's own
@@ -640,7 +686,7 @@ func (m model) clickSVG(id int, node tools.UINode, hit uiHit, x, y int) (tea.Mod
 	if !inside {
 		return m, nil
 	}
-	return m.uiFollow(id, m.dialogUIs().FireAt(id, node.ID, "click", at, down))
+	return m.uiFireAt(id, node.ID, "click", at, down, true)
 }
 
 // uiFollow follows what an event led to. A dialog hidden that could not
@@ -674,9 +720,16 @@ func (m model) uiMenu(id int) (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
-	options := []huh.Option[string]{huh.NewOption("open it", "open"), huh.NewOption("remove it", "remove")}
+	options := []huh.Option[string]{
+		huh.NewOption("open it", "open"),
+		huh.NewOption("permissions", "perms"),
+		huh.NewOption("remove it", "remove"),
+	}
 	return m.showChoices(fmt.Sprintf("UI %d", id), ui.Title, options, func(m model, choice string) (tea.Model, tea.Cmd) {
-		if choice == "remove" {
+		switch choice {
+		case "perms":
+			return m.uiPermsMenu(id)
+		case "remove":
 			_ = m.uis().Remove(id)
 			delete(m.uiLives, id)
 			if m.uiOpen == id {
@@ -686,4 +739,35 @@ func (m model) uiMenu(id int) (tea.Model, tea.Cmd) {
 		}
 		return m.openUI(id)
 	})
+}
+
+// uiPermsMenu lists the decisions the interface's scripts hold on paths,
+// each turned around by a click so the script asks again or not for it.
+func (m model) uiPermsMenu(id int) (tea.Model, tea.Cmd) {
+	ui, ok := m.uis().Get(id)
+	if !ok {
+		return m, nil
+	}
+	if len(ui.Perms) == 0 {
+		return m.emit(m.printer.Note(fmt.Sprintf("UI %d keeps no permissions", id)))
+	}
+	keys := make([]string, 0, len(ui.Perms))
+	for key := range ui.Perms {
+		keys = append(keys, key)
+	}
+	slices.Sort(keys)
+	options := make([]huh.Option[string], 0, len(keys))
+	for _, key := range keys {
+		kind, path, _ := strings.Cut(key, ":")
+		state := "denied"
+		if ui.Perms[key] {
+			state = "allowed"
+		}
+		options = append(options, huh.NewOption(fmt.Sprintf("%s %s · %s", kind, path, state), key))
+	}
+	return m.showChoices(fmt.Sprintf("UI %d permissions", id), "a click turns the decision around", options,
+		func(m model, choice string) (tea.Model, tea.Cmd) {
+			m.uis().SetPerm(id, choice, !ui.Perms[choice])
+			return m.uiPermsMenu(id)
+		})
 }

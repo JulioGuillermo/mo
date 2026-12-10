@@ -1251,6 +1251,21 @@
   label: button; text: label). What cannot be mended is told with a whole example tree, as are
   unknown fields; the description shows that example and says to call help first, whose
   `example` topic has a whole create call with and without a script.
+- Scripts read the file system without being asked (`fs.list`, `fs.stat`, `fs.glob`, `fs.read` up
+  to 50 MB and `fs.watch`) and change it only with the user's say-so: `fs.write`, `fs.mkdir`,
+  `fs.copy`, `fs.move` and `fs.remove` ask. Asking is in two classes, `edit` and `remove`, so a
+  script that may fill a folder is not allowed to empty it too; an answer is kept per path and
+  class with the interface, in `uis.json`, so each is asked once.
+- An operation the user has not decided pauses its script until the answer comes, without a
+  deadline of its own: the half second an event takes is the script's working time, given again
+  once the answer arrives, since the wait is the user's. Scripts run off the screen's loop, so
+  the question is answered with the screen alive and the interface's dialog open, the ask over
+  it; the interface takes no click while one waits, and file changes queue for it. Removing or
+  replacing the interface cancels what it waits by.
+- The question is answered where it comes up, allow or deny, and the interface's menu lists its
+  decisions to turn each one around, so the user can decide before anything asks. A denial is
+  kept as a denial: the next ask for the path is refused at once and the script hears why. What
+  the user answered reaches the model only as the script tells it, never on the answer's own.
 
 ## /view
 

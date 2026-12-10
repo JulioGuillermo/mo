@@ -102,7 +102,7 @@ func run() error {
 		followOnce(loaded.team)
 		return runOnce(ctx, session.Agent, prompt)
 	}
-	defer startJobs(&loaded)()
+	defer startJobs(&loaded, workDir)()
 	session, err := startSession(ctx, workDir, cfg, choice, loaded, tui.AskProvider)
 	if err != nil {
 		return err
@@ -115,12 +115,12 @@ func run() error {
 
 // startJobs gives the interactive session its background jobs, killed when
 // mo exits, the title tool, which only it can take, and its subagents.
-func startJobs(loaded *extensions) func() {
+func startJobs(loaded *extensions, workDir string) func() {
 	loaded.jobs = tools.NewJobs(config.SessionDir())
 	loaded.titles = tools.NewTitles()
 	loaded.asides = tools.NewAsides()
 	loaded.todos = tools.NewTodos()
-	loaded.uis = tools.NewUIs(config.SessionDir())
+	loaded.uis = tools.NewUIs(config.SessionDir(), workDir)
 	loaded.team = team.New()
 	loaded.peers = peers.NewNode(peers.SocketDir())
 	return func() {

@@ -203,6 +203,13 @@ type model struct {
 	uiStore *tools.UIs
 	// pluginSends is how the messages plugins send the model stand.
 	pluginSends *pluginSends
+	// fsAsks is how the file-system permission asks that wait for the user
+	// stand: whether one was put off and whether a retry is coming.
+	fsAsks *fsAskQueue
+	// uiFiring tells an interface's script runs off the screen's loop, and
+	// uiFireQueue the events of interfaces waiting their turn while it does.
+	uiFiring    bool
+	uiFireQueue []uiFireReq
 	// svgs draws the svg nodes of interfaces, away from the screen.
 	svgs             *svgFrames
 	sixel            *sixelScreen
@@ -513,6 +520,14 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.configChanged()
 	case configBuiltMsg:
 		return m.configBuilt(msg)
+	case uiFiredMsg:
+		// An interface's script ended, off the loop: follow what it led to,
+		// then give the turn to the next event waiting.
+		m.uiFiring = false
+		followed, cmd := m.uiFollow(msg.ui, msg.outcome)
+		m = followed.(model)
+		next, more := m.uiFireNext()
+		return next, tea.Batch(cmd, more)
 	case modelPickedMsg:
 		return m.modelPicked(msg)
 	case providerPickedMsg:
@@ -538,7 +553,7 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if _, ok := m.dialogUIs().Get(m.uiOpen); !ok {
 			m.uiOpen = 0
 		}
-		return m, nil
+		return m.syncFsAsks()
 	}
 	if page, ok := msg.(signInPageMsg); ok {
 		return m.showSignInPage(page)
@@ -556,6 +571,8 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.pluginJudged(msg)
 	case pluginRetryMsg:
 		return m.pluginRetried()
+	case fsAskRetryMsg:
+		return m.fsAskRetried()
 	case pluginViewMsg:
 		return m.viewArgument(string(msg))
 	case fileCopiedMsg:

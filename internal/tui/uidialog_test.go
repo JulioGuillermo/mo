@@ -35,7 +35,7 @@ import (
 func uiModel(t *testing.T) (model, *tools.UIs) {
 	t.Helper()
 	m := sidebarModel(t, 140)
-	uis := tools.NewUIs("")
+	uis := tools.NewUIs("", "")
 	uis.SetConversation("c1")
 	m.session.Agent = &agent.Agent{Tools: tools.NewRegistry(tools.Env{WorkDir: t.TempDir(), Jobs: m.jobs(), UIs: uis}, tools.Options{})}
 	m.running = true
@@ -74,12 +74,12 @@ func TestUIDialog(t *testing.T) {
 		updated, _ := m.openUI(1)
 		m = updated.(model)
 		for _, key := range []tea.KeyPressMsg{{Code: 'a', Text: "a"}, {Code: '@', Text: "@"}, {Code: 'b', Text: "b"}, {Code: tea.KeyTab}, {Code: tea.KeyTab}, {Code: tea.KeyTab}} {
-			updated, _ = m.Update(key)
-			m = updated.(model)
+			updated, cmd := m.Update(key)
+			m = deliver(updated.(model), cmd, 3)
 		}
 		typed := ansi.Strip(m.View().Content)
-		updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		m = updated.(model)
+		updated, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
+		m = deliver(updated.(model), cmd, 3)
 		events := uis.TakeEvents()
 
 		if !strings.Contains(typed, "a@b") || m.uiOpen != 0 || len(events) != 1 {
@@ -102,20 +102,22 @@ func TestUIDialog(t *testing.T) {
 		for _, hit := range frame.hits {
 			hits[hit.id] = hit
 		}
-		closed, _ := m.Update(tea.MouseClickMsg(tea.Mouse{X: hits["cancel"].x0, Y: hits["cancel"].y0, Button: tea.MouseLeft}))
+		closed, cmd := m.Update(tea.MouseClickMsg(tea.Mouse{X: hits["cancel"].x0, Y: hits["cancel"].y0, Button: tea.MouseLeft}))
+		closedModel := deliver(closed.(model), cmd, 3)
 		afterClose, told := len(uis.List()), uis.HasEvents()
-		reopened, _ = closed.(model).openUI(1)
-		removed, _ := reopened.(model).Update(tea.MouseClickMsg(tea.Mouse{X: hits["drop"].x0, Y: hits["drop"].y0, Button: tea.MouseLeft}))
+		reopened, _ = closedModel.openUI(1)
+		updated, cmd = reopened.(model).Update(tea.MouseClickMsg(tea.Mouse{X: hits["drop"].x0, Y: hits["drop"].y0, Button: tea.MouseLeft}))
+		removed := deliver(updated.(model), cmd, 3)
 		events := uis.TakeEvents()
 
 		if hidden.(model).uiOpen != 0 || stillListed != 1 {
 			t.Error("a click outside should only hide it")
 		}
-		if closed.(model).uiOpen != 0 || afterClose != 1 || told {
-			t.Errorf("close should only hide it: open = %d listed = %d told = %v", closed.(model).uiOpen, afterClose, told)
+		if closedModel.uiOpen != 0 || afterClose != 1 || told {
+			t.Errorf("close should only hide it: open = %d listed = %d told = %v", closedModel.uiOpen, afterClose, told)
 		}
-		if removed.(model).uiOpen != 0 || len(uis.List()) != 0 || len(events) != 1 || events[0].Action != tools.UIRemove {
-			t.Errorf("removed: open = %d left = %d events = %+v", removed.(model).uiOpen, len(uis.List()), events)
+		if removed.uiOpen != 0 || len(uis.List()) != 0 || len(events) != 1 || events[0].Action != tools.UIRemove {
+			t.Errorf("removed: open = %d left = %d events = %+v", removed.uiOpen, len(uis.List()), events)
 		}
 	})
 
@@ -132,12 +134,14 @@ func TestUIDialog(t *testing.T) {
 		}
 		updated, _ := m.openUI(2)
 		m = updated.(model)
-		updated, _ = m.Update(tea.KeyPressMsg{Code: 'a', Text: "a"})
-		m = updated.(model)
+		press := func(key tea.KeyPressMsg) {
+			updated, cmd := m.Update(key)
+			m = deliver(updated.(model), cmd, 3)
+		}
+		press(tea.KeyPressMsg{Code: 'a', Text: "a"})
 		short := ansi.Strip(m.View().Content)
-		updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
-		updated, _ = updated.(model).Update(tea.KeyPressMsg{Code: tea.KeyEnter})
-		m = updated.(model)
+		press(tea.KeyPressMsg{Code: tea.KeyTab})
+		press(tea.KeyPressMsg{Code: tea.KeyEnter})
 		broken := ansi.Strip(m.View().Content)
 
 		if !strings.Contains(short, "too short") {
@@ -166,8 +170,8 @@ func TestUIDialog(t *testing.T) {
 		drawn := ansi.Strip(m.View().Content)
 		press := func(keys ...tea.KeyPressMsg) {
 			for _, key := range keys {
-				updated, _ := m.Update(key)
-				m = updated.(model)
+				updated, cmd := m.Update(key)
+				m = deliver(updated.(model), cmd, 3)
 			}
 		}
 		right, tab, space := tea.KeyPressMsg{Code: tea.KeyRight}, tea.KeyPressMsg{Code: tea.KeyTab}, tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
@@ -184,9 +188,10 @@ func TestUIDialog(t *testing.T) {
 				track = hit
 			}
 		}
-		updated, _ = m.Update(tea.MouseClickMsg(tea.Mouse{X: pro.x0, Y: pro.y0, Button: tea.MouseLeft}))
-		updated, _ = updated.(model).Update(tea.MouseClickMsg(tea.Mouse{X: track.x1 - 1, Y: track.y0, Button: tea.MouseLeft}))
-		m = updated.(model)
+		updated, cmd := m.Update(tea.MouseClickMsg(tea.Mouse{X: pro.x0, Y: pro.y0, Button: tea.MouseLeft}))
+		m = deliver(updated.(model), cmd, 3)
+		updated, cmd = m.Update(tea.MouseClickMsg(tea.Mouse{X: track.x1 - 1, Y: track.y0, Button: tea.MouseLeft}))
+		m = deliver(updated.(model), cmd, 3)
 		ui, _ := uis.Get(2)
 		values := map[string]string{}
 		for _, id := range []string{"size", "vol", "terms", "dark", "plan"} {
@@ -506,9 +511,10 @@ func TestUISVGClick(t *testing.T) {
 			return label.Text
 		}
 		click := func(x, y int) {
-			updated, _ := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
-			updated, _ = updated.(model).Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
-			m = updated.(model)
+			updated, cmd := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+			after := deliver(updated.(model), cmd, 3)
+			released, cmd := after.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
+			m = deliver(released.(model), cmd, 3)
 		}
 
 		click(pad.x0, pad.y0+5)

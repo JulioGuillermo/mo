@@ -262,14 +262,21 @@ func (m model) sidebarLines() ([]string, []region) {
 	if uis := m.uis(); uis != nil {
 		if list := uis.List(); len(list) > 0 {
 			section(paint(colors.title).Bold(true).Render("UIs"))
+			waiting := m.fsAskWaiting()
 			for _, ui := range list {
 				id := ui.ID
-				open := func(m model) (tea.Model, tea.Cmd) { return m.openUI(id) }
-				menu := func(m model) (tea.Model, tea.Cmd) { return m.uiMenu(id) }
 				mark, tint := "▣", colors.text
 				if !ui.Seen {
 					mark, tint = "●", colors.active
 				}
+				open := func(m model) (tea.Model, tea.Cmd) { return m.openUI(id) }
+				if waiting[id] {
+					// Its script waits for a permission: the click reopens
+					// the question, and the menu still opens the interface.
+					mark, tint = "⏸", colors.failed
+					open = func(m model) (tea.Model, tea.Cmd) { return m.reopenFsAsk(id) }
+				}
+				menu := func(m model) (tea.Model, tea.Cmd) { return m.uiMenu(id) }
 				regions = append(regions, region{y: len(lines), x0: 0, x1: 1 << 30, do: open, menu: menu, item: fmt.Sprint("ui ", id)})
 				add(paint(tint).Render(fmt.Sprintf("%s %d ", mark, id)) + base.Render(oneLine(ui.Title, width-4)))
 			}

@@ -29,14 +29,28 @@ type uiScript struct {
 	uis     *UIs
 	event   UIEvent
 	outcome UIOutcome
+	// busy tells a handler runs, perhaps waiting for a permission answer;
+	// the pump and the user's clicks keep off it while it does.
+	busy bool
+	// permDeadline cancels the deadline the script gets once a permission
+	// wait is over, so an event ends without one of them hanging over it.
+	permDeadline context.CancelFunc
 }
 
 // loadScript runs an interface's script in a new sandbox, its state as the
-// interface kept it.
-func loadScript(ui *UI) (*uiScript, error) {
+// interface kept it; its relative paths start in the working directory.
+func (u *UIs) loadScript(ui *UI) (*uiScript, error) {
+	key := fsKey{conv: ui.Conversation, id: ui.ID}
 	state := lua.NewState(lua.Options{SkipOpenLibs: true})
 	luabox.Sandbox(state)
 	script := &uiScript{state: state, ui: ui}
+	// A script may ask while it loads (a top-level fs.write); whatever
+	// deadline that leaves, the loading ends without it.
+	defer func() {
+		if script.permDeadline != nil {
+			script.permDeadline()
+		}
+	}()
 	script.table = state.NewTable()
 	for name, function := range map[string]lua.LGFunction{
 		"set": script.set, "get": script.get, "value": script.value,
@@ -52,13 +66,42 @@ func loadScript(ui *UI) (*uiScript, error) {
 		script.table.RawSetString("state", table)
 	}
 	state.SetGlobal("ui", script.table)
+	state.SetGlobal("fs", uiFS{workDir: u.workDir, watchFn: func(path, handler string) error {
+		return u.addWatch(ui, path, handler)
+	}, permFn: func(kind, path string) error {
+		allowed, err := u.fsPermission(ui, kind, path)
+		// The wait for the answer is the user's time, not the event's:
+		// once the answer comes the script gets its deadline again, so an
+		// answer that came late does not find the script's time run out.
+		if script.permDeadline != nil {
+			script.permDeadline()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), uiScriptEventTimeout)
+		script.permDeadline = cancel
+		script.state.SetContext(ctx)
+		if !allowed && err == nil {
+			err = fmt.Errorf("the user denied %s of %s", kind, path)
+		}
+		return err
+	}}.table(state))
 	ctx, cancel := context.WithTimeout(context.Background(), uiScriptLoadTimeout)
 	defer cancel()
 	state.SetContext(ctx)
 	defer state.RemoveContext()
 	if err := state.DoString(ui.Script); err != nil {
 		state.Close()
+		u.dropFSChanges(key)
 		return nil, fmt.Errorf("script: %s", shortLuaError(err))
+	}
+	// Every function fs.watch named must be one of the script's.
+	if set := u.fsWatches[key]; set != nil {
+		for _, watch := range set.watches {
+			if _, ok := state.GetGlobal(watch.handler).(*lua.LFunction); !ok {
+				state.Close()
+				u.dropFSChanges(key)
+				return nil, fmt.Errorf("fs.watch names %q, and the script defines no function", watch.handler)
+			}
+		}
 	}
 	return script, nil
 }
@@ -82,6 +125,14 @@ func (u *UIs) runHandler(ui *UI, base UIEvent, handler string) UIOutcome {
 		return fail(fmt.Sprintf("the script defines no function %q", handler))
 	}
 	script.ui, script.uis, script.event, script.outcome = ui, u, base, UIOutcome{}
+	script.busy = true
+	defer func() {
+		script.busy = false
+		if script.permDeadline != nil {
+			script.permDeadline()
+			script.permDeadline = nil
+		}
+	}()
 	event := script.state.NewTable()
 	event.RawSetString("id", lua.LString(base.Element))
 	event.RawSetString("type", lua.LString(base.Event))
@@ -89,6 +140,10 @@ func (u *UIs) runHandler(ui *UI, base UIEvent, handler string) UIOutcome {
 	if base.At {
 		event.RawSetString("x", lua.LNumber(base.X))
 		event.RawSetString("y", lua.LNumber(base.Y))
+	}
+	if base.Event == "fs" {
+		event.RawSetString("path", lua.LString(base.Path))
+		event.RawSetString("op", lua.LString(base.Op))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), uiScriptEventTimeout)
 	defer cancel()
