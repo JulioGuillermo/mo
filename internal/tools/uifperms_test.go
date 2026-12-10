@@ -8,6 +8,7 @@ package tools
 // | PERM-04 | Error    | FsAnswer on a number no ask waits by answers false                    | P0       |
 // | PERM-05 | Error    | Replacing the script cancels the ask waiting on it                    | P0       |
 // | PERM-06 | Happy    | A busy interface takes no click and keeps file changes queued         | P0       |
+// | PERM-07 | Happy    | An answer after the event's deadline still lets the script go on      | P0       |
 
 import (
 	"os"
@@ -230,6 +231,51 @@ end`
 		uis.Fire(id, "go", "click")
 		if text := fsLabel(uis, ui); text != "clicked" {
 			t.Errorf("label after the click = %q", text)
+		}
+	})
+
+	t.Run("PERM-07 an answer after the event's deadline still lets the script go on", func(t *testing.T) {
+		dir := t.TempDir()
+		uis := NewUIs("", dir)
+		uis.SetConversation("c1")
+		tree := UINode{Type: UIPanel, Children: []UINode{
+			{ID: "label", Type: UILabel, Text: "0"},
+			{ID: "go", Type: UIButton, OnClick: "save"},
+		}}
+		script := `
+function save(e)
+	local ok, why = fs.write("note.txt", "hola")
+	if ok then ui.set("label", {text = "written"}) else ui.set("label", {text = why}) end
+end`
+		id, err := uis.create("late", script, tree)
+		if err != nil {
+			t.Fatalf("create: %s", err)
+		}
+		// Fire blocks while the script waits for the permission answer.
+		done := make(chan struct{})
+		go func() {
+			uis.Fire(id, "go", "click")
+			close(done)
+		}()
+		waitFS(t, "the ask", func() bool { return len(uis.FsPending()) > 0 })
+		// The event's deadline runs out while the script waits: the answer
+		// must not find the script's time expired.
+		time.Sleep(uiScriptEventTimeout + 200*time.Millisecond)
+		ask := uis.FsPending()[0]
+		if !uis.FsAnswer(ask.ID, true) {
+			t.Fatalf("FsAnswer refused the ask")
+		}
+		<-done
+		ui, _ := uis.Get(id)
+		if ui.Error != "" {
+			t.Errorf("UI error = %q", ui.Error)
+		}
+		if text := fsLabel(uis, fsLive(uis, id)); text != "written" {
+			t.Errorf("label text = %q, want %q", text, "written")
+		}
+		data, err := os.ReadFile(filepath.Join(dir, "note.txt"))
+		if err != nil || string(data) != "hola" {
+			t.Errorf("note.txt = %q, %v", data, err)
 		}
 	})
 }

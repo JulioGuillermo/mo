@@ -32,6 +32,9 @@ type uiScript struct {
 	// busy tells a handler runs, perhaps waiting for a permission answer;
 	// the pump and the user's clicks keep off it while it does.
 	busy bool
+	// permDeadline cancels the deadline the script gets once a permission
+	// wait is over, so an event ends without one of them hanging over it.
+	permDeadline context.CancelFunc
 }
 
 // loadScript runs an interface's script in a new sandbox, its state as the
@@ -41,6 +44,13 @@ func (u *UIs) loadScript(ui *UI) (*uiScript, error) {
 	state := lua.NewState(lua.Options{SkipOpenLibs: true})
 	luabox.Sandbox(state)
 	script := &uiScript{state: state, ui: ui}
+	// A script may ask while it loads (a top-level fs.write); whatever
+	// deadline that leaves, the loading ends without it.
+	defer func() {
+		if script.permDeadline != nil {
+			script.permDeadline()
+		}
+	}()
 	script.table = state.NewTable()
 	for name, function := range map[string]lua.LGFunction{
 		"set": script.set, "get": script.get, "value": script.value,
@@ -60,6 +70,15 @@ func (u *UIs) loadScript(ui *UI) (*uiScript, error) {
 		return u.addWatch(ui, path, handler)
 	}, permFn: func(kind, path string) error {
 		allowed, err := u.fsPermission(ui, kind, path)
+		// The wait for the answer is the user's time, not the event's:
+		// once the answer comes the script gets its deadline again, so an
+		// answer that came late does not find the script's time run out.
+		if script.permDeadline != nil {
+			script.permDeadline()
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), uiScriptEventTimeout)
+		script.permDeadline = cancel
+		script.state.SetContext(ctx)
 		if !allowed && err == nil {
 			err = fmt.Errorf("the user denied %s of %s", kind, path)
 		}
@@ -107,7 +126,13 @@ func (u *UIs) runHandler(ui *UI, base UIEvent, handler string) UIOutcome {
 	}
 	script.ui, script.uis, script.event, script.outcome = ui, u, base, UIOutcome{}
 	script.busy = true
-	defer func() { script.busy = false }()
+	defer func() {
+		script.busy = false
+		if script.permDeadline != nil {
+			script.permDeadline()
+			script.permDeadline = nil
+		}
+	}()
 	event := script.state.NewTable()
 	event.RawSetString("id", lua.LString(base.Element))
 	event.RawSetString("type", lua.LString(base.Event))
