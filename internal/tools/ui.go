@@ -244,6 +244,14 @@ type UI struct {
 	// by "edit:/abs/path" and "remove:/abs/path": true lets the operation
 	// on that path go, false keeps it from going.
 	Perms map[string]bool `json:"perms,omitempty"`
+	// ExecRules are the user's rules on the commands the script runs, in
+	// the language of the agent's command rules, where * stands for
+	// anything: a command every part of which a rule allows runs without
+	// asking. ExecDeny are exact commands the user denied: they fail at
+	// once, without asking again. Both are kept with the interface, as
+	// Perms are.
+	ExecRules []string `json:"exec_rules,omitempty"`
+	ExecDeny  []string `json:"exec_deny,omitempty"`
 	// Error is the script's last error, shown under the interface.
 	Error string `json:"error,omitempty"`
 	// Version counts the model's updates, Seen whether the user opened it
@@ -678,6 +686,8 @@ func (ui *UI) copied() UI {
 	out.Values = maps.Clone(ui.Values)
 	out.State = maps.Clone(ui.State)
 	out.Perms = maps.Clone(ui.Perms)
+	out.ExecRules = slices.Clone(ui.ExecRules)
+	out.ExecDeny = slices.Clone(ui.ExecDeny)
 	if ui.Changes != nil {
 		out.Changes = map[string]map[string]any{}
 		for id, props := range ui.Changes {
@@ -1036,6 +1046,7 @@ A button without on_click notifies.`},
 fs reads files without asking, relative paths from the working directory: fs.list(dir), fs.stat(path), fs.glob(pattern), fs.read(path) up to 50 MB, or fs.read(path, offset, length) for a chunk; each answers nil and the reason when it failed.
 fs.watch(path, name) calls name on changes of a file or of the entries of a folder: e.type is "fs", with e.path and e.op (create|write|remove|rename|chmod).
 fs.write(path, data), fs.mkdir(path), fs.copy(from, to), fs.move(from, to) and fs.remove(path) change the file system, asking the user's permission for the paths they touch (edit to create or change, remove to delete or move away) and waiting for the answer; each answers nil and the reason when denied or failed. mkdir needs its parent there, remove deletes files and empty folders.
+sh.run(cmd) runs a command, asking the user's permission when no rule of the interface covers it and waiting for the answer; it answers {code, out, err}: what the command printed on each stream and its exit code, 124 when killed for outliving the timeout, and raises when the user denied it or it could not run. sh.run(cmd, {timeout = 60}) lets it run up to 60 seconds, 30 by default and 600 at most.
 ui.set shows its change at once: updating the interface needs no notify. Let it tell you only what you must act on, usually once, with submit.
 ui.set(id, {text=..., ...})  change a node: text, label, value, options, min, max, step, svg, placeholder, title, fg, bg, border, bold, visible, disabled, width, height
 ui.get(id)                   a node's fields, and checked

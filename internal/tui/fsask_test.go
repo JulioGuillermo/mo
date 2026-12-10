@@ -34,6 +34,13 @@ import (
 // when its button is clicked, and the folder the script writes in.
 func fsAskModel(t *testing.T) (model, *tools.UIs, int, string) {
 	t.Helper()
+	return fsAskModelWithScript(t, `function save() return fs.write("note.txt", "hola") end`)
+}
+
+// fsAskModelWithScript makes a model with one interface whose button runs
+// the script's save function when clicked, and the folder it works in.
+func fsAskModelWithScript(t *testing.T, script string) (model, *tools.UIs, int, string) {
+	t.Helper()
 	m := sidebarModel(t, 140)
 	dir := t.TempDir()
 	uis := tools.NewUIs("", dir)
@@ -41,7 +48,6 @@ func fsAskModel(t *testing.T) (model, *tools.UIs, int, string) {
 	m.session.Agent = &agent.Agent{Tools: tools.NewRegistry(tools.Env{WorkDir: dir, Jobs: m.jobs(), UIs: uis}, tools.Options{})}
 	m.running = true
 	tree := `{"type":"panel","children":[{"type":"button","id":"go","label":"Go","on_click":"save"}]}`
-	script := `function save() return fs.write("note.txt", "hola") end`
 	quoted, err := json.Marshal(script)
 	if err != nil {
 		t.Fatal(err)
@@ -295,7 +301,7 @@ func TestFsAsks(t *testing.T) {
 			t.Fatalf("no question:\n%s", shown(m))
 		}
 		ask := uis.FsPending()[0]
-		if !uis.FsAnswer(ask.ID, true) {
+		if !uis.FsAnswer(ask.ID, true, "") {
 			t.Fatal("FsAnswer refused the ask")
 		}
 		<-done
