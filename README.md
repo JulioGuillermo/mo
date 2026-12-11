@@ -276,6 +276,7 @@ compact_prompt = ""        # empty: built-in summary prompt; /compact <instructi
                            # took in the provider's last count
 todo = "compact"           # when the todo list goes back to the model: compact: after compacting · turn: at the
                            # end of every request, never kept in the history · off: only with todo list
+tool = "full"              # the ctx tool: full: status, compact and write · status: status only · off: none
 
 [loop]
 enabled = true             # watch for a model going round in circles
@@ -380,7 +381,7 @@ model = "qwen3-coder"
 
 ## Tools
 
-`bash` `read` `write` `edit` `ls` `mkdir` `rm` `grep` `memory` `web_fetch` `web_search` `todo` `ask` `git` `title`, plus `tool_search` in
+`bash` `read` `write` `edit` `ls` `mkdir` `rm` `grep` `memory` `web_fetch` `web_search` `todo` `ctx` `ask` `git` `title`, plus `tool_search` in
 search mode and the tools of your MCP servers.
 
 Every tool that returns text takes the same view fields, so the model never loses what is beyond a
@@ -416,6 +417,13 @@ terminal too, as long as the conversation keeps 30 columns. `/sidebar` hides or 
 session, and `/sidebar auto|on|off` picks the mode. The list is kept while the conversation goes
 on, saved with it, and back on `/resume`; `/new` starts a clear one. `context.todo` says when it
 goes back to the model: after compacting by default, or at the end of every request with `turn`.
+
+`ctx` is the context window and compaction on demand: `status` tells how much is used and when the
+auto compaction triggers; `compact` makes room before the next request, with an `instruction` for
+the summary; `write` makes room with a summary the model wrote itself, asking no request. The asks
+apply before the next request, never inside the tool call. `continue: false` ends the turn after
+making room, for when the next task comes from the user. `context.tool` picks the reach: `full` by
+default, `status` for status alone, `off` for none.
 
 `/tree` shows the files of the project at the left of the conversation, until `/tree off`; it never
 opens by itself. ctrl+t goes to it and back, enter or a click opens a file in the viewer while the
