@@ -318,7 +318,13 @@ type UIEvent struct {
 	// Path and Op tell what changed in a file, for Event "fs".
 	Path string
 	Op   string
-	conv string
+	// Kind, Output and Code tell what a process sent, for Event
+	// "proc": the stream it printed on and what it printed, or its end
+	// and the code it ended with.
+	Kind   string
+	Output string
+	Code   int
+	conv   string
 }
 
 // UIError is the action of an event that says a script failed.
@@ -545,12 +551,13 @@ func (u *UIs) startPump() {
 		defer tick.Stop()
 		for range tick.C {
 			u.mu.Lock()
-			if len(u.fsWatches) == 0 {
+			if len(u.fsWatches) == 0 && !u.procWaiting() {
 				u.pumping = false
 				u.mu.Unlock()
 				return
 			}
 			u.pumpFS()
+			u.pumpProcs()
 			u.mu.Unlock()
 		}
 	}()
@@ -580,7 +587,53 @@ func (u *UIs) pumpFS() {
 			if outcome.Removed {
 				u.uis = slices.DeleteFunc(u.uis, func(each *UI) bool { return each == ui })
 				u.dropFSChanges(key)
+				// The processes the interface's script started end with it.
+				u.stopUIProcs(ui)
 				break
+			}
+		}
+	}
+	if remaining < fsPumpBatch {
+		u.save()
+	}
+}
+
+// procWaiting tells whether a process keeps events waiting for the
+// pump; the lock is held.
+func (u *UIs) procWaiting() bool {
+	for _, ui := range u.uis {
+		for _, p := range ui.procs {
+			if len(p.queue) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// pumpProcs gives the waiting output of the processes to the functions
+// of their scripts, a few per run; the lock is held.
+func (u *UIs) pumpProcs() {
+	remaining := fsPumpBatch
+procLoop:
+	for _, ui := range u.uis {
+		if ui.script != nil && ui.script.busy {
+			continue
+		}
+		for _, p := range ui.procs {
+			for len(p.queue) > 0 && remaining > 0 {
+				event := p.queue[0]
+				p.queue = p.queue[1:]
+				remaining--
+				uiEvent := UIEvent{UI: ui.ID, Title: ui.Title, Event: "proc", Kind: event.kind, Output: event.data, Code: event.code, conv: ui.Conversation}
+				outcome := u.runHandler(ui, uiEvent, event.handler)
+				if outcome.Removed {
+					u.uis = slices.DeleteFunc(u.uis, func(each *UI) bool { return each == ui })
+					u.dropFSChanges(fsKey{conv: ui.Conversation, id: ui.ID})
+					// The processes the interface's script started end with it.
+					u.stopUIProcs(ui)
+					break procLoop
+				}
 			}
 		}
 	}
@@ -803,8 +856,10 @@ func (u *UIs) update(id int, title string, tree *UINode, script *string) error {
 		if script != nil {
 			// The script runs anew, and watches afresh.
 			u.dropFSChanges(fsKey{conv: found.Conversation, id: found.ID})
-			// The processes the old script started end with it.
+			// The processes the old script started end with it, and the
+			// new script's processes start without them.
 			u.stopUIProcs(found)
+			next.procs = nil
 		}
 		if err := u.startScript(&next); err != nil {
 			return err

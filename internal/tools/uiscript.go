@@ -32,6 +32,10 @@ type uiScript struct {
 	// busy tells a handler runs, perhaps waiting for a permission answer;
 	// the pump and the user's clicks keep off it while it does.
 	busy bool
+	// loading tells the script runs its first lines, so the functions
+	// proc.start names may come below the call; what they name is
+	// checked when the loading ends.
+	loading bool
 	// deadlineCancel cancels the deadline now set on the script, so an
 	// event ends without one hanging over it.
 	deadlineCancel context.CancelFunc
@@ -95,23 +99,58 @@ func (u *UIs) loadScript(ui *UI) (*uiScript, error) {
 			return result, err
 		},
 	}.table(state))
+	state.SetGlobal("proc", uiProcs{
+		startFn: func(cmd string, handlers procHandlers, mode string) (*procHandle, error) {
+			// A function the script names may come below the call while
+			// it loads; those are checked when the loading ends.
+			if !script.loading {
+				if err := procHandlerCheck(state, handlers); err != nil {
+					return nil, err
+				}
+			}
+			if err := u.execPermission(ui, cmd); err != nil {
+				return nil, err
+			}
+			// The wait for the answer is the user's time, not the event's:
+			// once the answer comes the script gets its deadline again.
+			script.renewDeadline()
+			p, err := u.startProc(ui, cmd, handlers, mode)
+			if err != nil {
+				return nil, err
+			}
+			return &procHandle{p: p, script: script, uis: u}, nil
+		},
+	}.table(state))
 	ctx, cancel := context.WithTimeout(context.Background(), uiScriptLoadTimeout)
 	defer cancel()
 	state.SetContext(ctx)
 	defer state.RemoveContext()
-	if err := state.DoString(ui.Script); err != nil {
+	// fail ends a script that did not load, with its state, its watches
+	// and the processes it started.
+	fail := func(format string, args ...any) error {
 		state.Close()
 		u.dropFSChanges(key)
-		return nil, fmt.Errorf("script: %s", shortLuaError(err))
+		u.stopUIProcs(ui)
+		return fmt.Errorf(format, args...)
 	}
+	script.loading = true
+	if err := state.DoString(ui.Script); err != nil {
+		return nil, fail("script: %s", shortLuaError(err))
+	}
+	script.loading = false
 	// Every function fs.watch named must be one of the script's.
 	if set := u.fsWatches[key]; set != nil {
 		for _, watch := range set.watches {
 			if _, ok := state.GetGlobal(watch.handler).(*lua.LFunction); !ok {
-				state.Close()
-				u.dropFSChanges(key)
-				return nil, fmt.Errorf("fs.watch names %q, and the script defines no function", watch.handler)
+				return nil, fail("fs.watch names %q, and the script defines no function", watch.handler)
 			}
+		}
+	}
+	// Every function proc.start named must be one of the script's too;
+	// a script may name them while it loads, its functions coming below.
+	for _, p := range ui.procs {
+		if err := procHandlerCheck(state, p.handlers); err != nil {
+			return nil, fail("proc.start: %s", err)
 		}
 	}
 	return script, nil
@@ -167,6 +206,15 @@ func (u *UIs) runHandler(ui *UI, base UIEvent, handler string) UIOutcome {
 	if base.Event == "fs" {
 		event.RawSetString("path", lua.LString(base.Path))
 		event.RawSetString("op", lua.LString(base.Op))
+	}
+	if base.Event == "proc" {
+		// The script hears the stream as the event's type, as
+		// proc.start tells it: out, err or end.
+		event.RawSetString("type", lua.LString(base.Kind))
+		event.RawSetString("data", lua.LString(base.Output))
+		if base.Kind == procEnd {
+			event.RawSetString("code", lua.LNumber(base.Code))
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), uiScriptEventTimeout)
 	defer cancel()

@@ -18,6 +18,9 @@ import (
 	"sync"
 	"time"
 
+	lua "github.com/yuin/gopher-lua"
+
+	"github.com/jg/mo/internal/luabox"
 	"github.com/jg/mo/internal/proctree"
 )
 
@@ -304,12 +307,15 @@ func (p *uiProc) queueEvent(kind, data string, code int) {
 		p.queue = p.queue[1:]
 	}
 	p.queue = append(p.queue, procEvent{handler: handler, kind: kind, data: data, code: code})
+	// The pump may have gone to sleep for want of work; this is work.
+	p.uis.startPump()
 }
 
 // waitResult waits for the process to end, up to the timeout; it answers
-// false when the timeout comes first, and the process goes on. What it
-// answers carries the head and the tail of the streams, as sh.run keeps
-// them.
+// false when the timeout comes first, and the process goes on. The run
+// it answers carries what the process printed so far, as wait gives it
+// to the script either way; a wait the timeout came first has no end to
+// read a code from, so it carries none.
 func (p *uiProc) waitResult(timeout time.Duration) (procRun, bool) {
 	if timeout > 0 {
 		timer := time.NewTimer(timeout)
@@ -317,12 +323,23 @@ func (p *uiProc) waitResult(timeout time.Duration) (procRun, bool) {
 		select {
 		case <-p.done:
 		case <-timer.C:
-			return procRun{}, false
+			return p.captured(), false
 		}
 	} else {
 		<-p.done
 	}
-	return procRun{code: p.code, out: p.outBuf.String(), err: p.errBuf.String()}, true
+	run := p.captured()
+	// The code is safe to read once the process ended: the supervisor
+	// sets it before closing done.
+	run.code = p.code
+	return run, true
+}
+
+// captured is what the process printed so far, as wait answers it while
+// the process may still print; the buffers keep themselves apart from
+// the readers.
+func (p *uiProc) captured() procRun {
+	return procRun{out: p.outBuf.String(), err: p.errBuf.String()}
 }
 
 // stop ends the process and everything it started: it asks the command to
@@ -376,4 +393,229 @@ func (u *UIs) CloseProcs() {
 	for _, ui := range u.uis {
 		u.stopUIProcs(ui)
 	}
+}
+
+// uiProcs is the proc a script sees: proc.start(cmd, options) starts a
+// process apart from mo's terminal, its output going to functions of the
+// script as it comes, and answers a handle to its streams.
+type uiProcs struct {
+	// startFn starts a process the user let through and answers its
+	// handle; a proc without one cannot start. Its error says why the
+	// command may not go or could not start.
+	startFn func(cmd string, handlers procHandlers, mode string) (*procHandle, error)
+}
+
+// table is the proc a script sees: proc.start(cmd) starts a command, and
+// proc.start(cmd, {on_out = "on_log", on_err = "on_err", on_end =
+// "on_done", mode = "lines"}) says which functions of the script its
+// output goes to and in what framing it arrives.
+func (s uiProcs) table(state *lua.LState) *lua.LTable {
+	table := state.NewTable()
+	table.RawSetString("start", state.NewFunction(s.start))
+	return table
+}
+
+// start is proc.start: it raises when the options make no sense, the
+// command may not run, or the command could not start.
+func (s uiProcs) start(state *lua.LState) int {
+	cmd := state.CheckString(1)
+	handlers, mode := procOptions(state, cmd)
+	if s.startFn == nil {
+		state.RaiseError("proc.start: starting processes is not available here")
+	}
+	handle, err := s.startFn(cmd, handlers, mode)
+	if err != nil {
+		state.RaiseError("proc.start: %s", err)
+	}
+	pushProc(state, handle)
+	return 1
+}
+
+// procOptions reads the options of a proc.start: the functions the
+// output goes to, by stream and end, and the framing it arrives in,
+// lines by default.
+func procOptions(state *lua.LState, cmd string) (procHandlers, string) {
+	handlers := procHandlers{}
+	mode := procLines
+	if state.GetTop() < 2 || state.Get(2) == lua.LNil {
+		return handlers, mode
+	}
+	value, err := luabox.ToGo(state.CheckTable(2))
+	options, ok := value.(map[string]any)
+	if err != nil || !ok {
+		state.RaiseError("proc.start(%q, options): options is a table, as {on_out = \"on_log\", mode = \"chunks\"}", cmd)
+	}
+	for name, given := range options {
+		switch name {
+		case "on_out":
+			handlers.out = procOptionText(state, name, given)
+		case "on_err":
+			handlers.err = procOptionText(state, name, given)
+		case "on_end":
+			handlers.end = procOptionText(state, name, given)
+		case "mode":
+			mode = procOptionMode(state, given)
+		default:
+			state.RaiseError("proc.start: %q cannot be set: use on_out, on_err, on_end or mode", name)
+		}
+	}
+	return handlers, mode
+}
+
+// procOptionText is the name of a function a proc.start option gave.
+func procOptionText(state *lua.LState, option string, given any) string {
+	text, ok := given.(string)
+	if !ok {
+		state.RaiseError("proc.start: %s is the name of a function", option)
+	}
+	return text
+}
+
+// procOptionMode is the framing a proc.start option named.
+func procOptionMode(state *lua.LState, given any) string {
+	text, ok := given.(string)
+	if !ok {
+		state.RaiseError("proc.start: mode is lines or chunks")
+	}
+	if text != procLines && text != procChunks {
+		state.RaiseError("proc.start: mode %q: use lines or chunks", text)
+	}
+	return text
+}
+
+// procHandlerCheck tells whether the functions a proc.start named are
+// functions of the script; an empty name receives nothing.
+func procHandlerCheck(state *lua.LState, handlers procHandlers) error {
+	for _, each := range []struct{ option, name string }{{"on_out", handlers.out}, {"on_err", handlers.err}, {"on_end", handlers.end}} {
+		if each.name == "" {
+			continue
+		}
+		if _, ok := state.GetGlobal(each.name).(*lua.LFunction); !ok {
+			return fmt.Errorf("%s names %q, and the script defines no function", each.option, each.name)
+		}
+	}
+	return nil
+}
+
+// procHandle is what proc.start gives the script: the process it
+// started, and the script and the manager its wait goes through.
+type procHandle struct {
+	p      *uiProc
+	script *uiScript
+	uis    *UIs
+}
+
+// pushProc gives a process its handle to the script: a userdata whose
+// methods are write, close_in, kill and wait.
+func pushProc(state *lua.LState, handle *procHandle) {
+	ud := state.NewUserData()
+	ud.Value = handle
+	methods := state.NewTable()
+	for name, fn := range map[string]lua.LGFunction{
+		"write": procWrite, "close_in": procCloseIn, "kill": procKill, "wait": procWait,
+	} {
+		methods.RawSetString(name, state.NewFunction(fn))
+	}
+	metatable := state.NewTable()
+	metatable.RawSetString("__index", methods)
+	ud.Metatable = metatable
+	state.Push(ud)
+}
+
+// procHandleOf is the handle of a method call, raising on anything else.
+func procHandleOf(state *lua.LState) *procHandle {
+	handle, ok := state.CheckUserData(1).Value.(*procHandle)
+	if !ok {
+		state.RaiseError("this is not a process proc.start gave")
+	}
+	return handle
+}
+
+// procWrite is p:write(data): the process gets data on its stdin; the
+// answer is how many bytes it took.
+func procWrite(state *lua.LState) int {
+	data := state.CheckString(2)
+	n, err := procHandleOf(state).p.write(data)
+	if err != nil {
+		state.RaiseError("p:write: %s", err)
+	}
+	state.Push(lua.LNumber(n))
+	return 1
+}
+
+// procCloseIn is p:close_in(): the process's stdin ends.
+func procCloseIn(state *lua.LState) int {
+	if err := procHandleOf(state).p.closeIn(); err != nil {
+		state.RaiseError("p:close_in: %s", err)
+	}
+	return 0
+}
+
+// procKill is p:kill(): the process and everything it started end.
+func procKill(state *lua.LState) int {
+	procHandleOf(state).p.stop()
+	return 0
+}
+
+// procWait is p:wait(), or p:wait({timeout = 30}): the process ends and
+// it answers {code, out, err}; when the timeout comes first it answers
+// what the process printed so far with timeout true, and the process
+// goes on.
+func procWait(state *lua.LState) int {
+	handle := procHandleOf(state)
+	timeout := procWaitTimeout(state)
+	// The wait runs with no lock held, as sh.run's command does; while
+	// it does the pump and the user's clicks keep off this script, and
+	// the rest of mo goes on.
+	handle.uis.mu.Unlock()
+	run, done := handle.p.waitResult(timeout)
+	handle.uis.mu.Lock()
+	// The process's time was not the event's either: once the wait ends
+	// the script gets its deadline again.
+	handle.script.renewDeadline()
+	state.Push(procRunTable(state, run, done))
+	return 1
+}
+
+// procWaitTimeout is the timeout a p:wait option named; with none it is
+// 0, and the wait lasts as long as the process.
+func procWaitTimeout(state *lua.LState) time.Duration {
+	if state.GetTop() < 2 || state.Get(2) == lua.LNil {
+		return 0
+	}
+	value, err := luabox.ToGo(state.CheckTable(2))
+	options, ok := value.(map[string]any)
+	if err != nil || !ok {
+		state.RaiseError("p:wait(options): options is a table, as {timeout = 30}")
+	}
+	timeout := time.Duration(0)
+	for name, given := range options {
+		if name != "timeout" {
+			state.RaiseError("p:wait: %q cannot be set: use timeout", name)
+		}
+		seconds, isNumber := asFloat(given)
+		if !isNumber || seconds <= 0 {
+			state.RaiseError("p:wait: timeout is a number of seconds over 0")
+		}
+		timeout = time.Duration(seconds * float64(time.Second))
+	}
+	if timeout > uiShMaxTimeout {
+		state.RaiseError("p:wait: timeout is at most %d seconds", int(uiShMaxTimeout.Seconds()))
+	}
+	return timeout
+}
+
+// procRunTable is what p:wait answers: {code, out, err} once the
+// process ended, and what it printed so far with timeout true when the
+// timeout came first.
+func procRunTable(state *lua.LState, run procRun, done bool) *lua.LTable {
+	table := state.NewTable()
+	table.RawSetString("out", lua.LString(run.out))
+	table.RawSetString("err", lua.LString(run.err))
+	if done {
+		table.RawSetString("code", lua.LNumber(run.code))
+	} else {
+		table.RawSetString("timeout", lua.LBool(true))
+	}
+	return table
 }
