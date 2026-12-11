@@ -57,12 +57,14 @@ func subagentBuilder(ctx context.Context, cfg config.Config, main chosenProvider
 		own.Jobs = nil
 		own.Peers = nil
 		own.Todos = tools.NewTodos()
+		own.Context = contextView(cfg.Context.Tool)
 		registry := tools.NewRegistry(own, optionsFor(options, kind))
 		prompt := sys.Get() + "\n\n" + team.Prompt(info, below != nil)
 		if kind.Prompt != "" {
 			prompt += "\n\n" + kind.Prompt
 		}
 		subagent := newAgent(cfg, chosen, registry, prompt, confirm, ownPolicy)
+		fillContext(own.Context, cfg.Context.Tool, subagent)
 		subagent.MaxSteps = cfg.Agents.MaxSteps
 		if kind.MaxSteps > 0 {
 			subagent.MaxSteps = kind.MaxSteps

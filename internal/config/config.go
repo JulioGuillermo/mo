@@ -164,6 +164,31 @@ func (t TodoInject) Valid() bool {
 	return t == TodoInjectOff || t == TodoInjectCompact || t == TodoInjectTurn
 }
 
+// ContextTool is what the ctx tool may do: "full", status, compact and
+// write; "status", status alone; "off", none of it.
+type ContextTool string
+
+const (
+	ContextToolOff    ContextTool = "off"
+	ContextToolStatus ContextTool = "status"
+	ContextToolFull   ContextTool = "full"
+)
+
+// UnmarshalTOML reads a choice.
+func (t *ContextTool) UnmarshalTOML(data any) error {
+	value, ok := data.(string)
+	if !ok {
+		return fmt.Errorf("tool %v: use off, status or full", data)
+	}
+	*t = ContextTool(value)
+	return nil
+}
+
+// Valid tells whether it is one of the three choices.
+func (t ContextTool) Valid() bool {
+	return t == ContextToolOff || t == ContextToolStatus || t == ContextToolFull
+}
+
 type Context struct {
 	Window        int       `toml:"window,omitzero"`
 	CompactAt     *float64  `toml:"compact_at,omitempty"`
@@ -174,6 +199,9 @@ type Context struct {
 	// as the history alone may lose it: compact keeps it past a compaction,
 	// turn sends it with every request.
 	Todo TodoInject `toml:"todo,omitempty"`
+	// Tool is what the ctx tool may do: full, status, compact and write;
+	// status, status alone; off, none of it, as tools.disabled can also do.
+	Tool ContextTool `toml:"tool,omitempty"`
 }
 
 // Notify says when mo calls the user back and how: at the end of a turn,
@@ -722,7 +750,7 @@ func Defaults() Config {
 			Btw:          []string{"read", "grep", "ls", "git", "web_fetch", "web_search", "tool_search", "tool_list", "btw_log"},
 			BtwBang:      []string{"*"},
 		},
-		Context:      Context{CompactAt: ptr(0.75), Strategy: "compact", KeepReasoning: ReasoningTurn, Todo: TodoInjectCompact},
+		Context:      Context{CompactAt: ptr(0.75), Strategy: "compact", KeepReasoning: ReasoningTurn, Todo: TodoInjectCompact, Tool: ContextToolFull},
 		Memory:       Memory{Dir: defaultMemoryDir(), Index: ptr(true), IndexOnCompact: ptr(true), IndexMaxItems: ptr(DefaultMemoryIndexItems), IndexMaxChars: ptr(DefaultMemoryIndexChars), IndexSort: "priority"},
 		Skills:       Skills{Mode: tools.ModeFull},
 		Instructions: Instructions{Enabled: ptr(true), Files: []string{"AGENTS.md", "AGENT.md"}},
@@ -900,6 +928,9 @@ func validate(cfg Config) error {
 	}
 	if !cfg.Context.Todo.Valid() {
 		return fmt.Errorf("context.todo %q: use off, compact or turn", cfg.Context.Todo)
+	}
+	if !cfg.Context.Tool.Valid() {
+		return fmt.Errorf("context.tool %q: use off, status or full", cfg.Context.Tool)
 	}
 	if err := validateAgents(cfg.Agents); err != nil {
 		return err
@@ -1258,6 +1289,7 @@ func mergeHarmless(base, layer Config) Config {
 	base.Context.Strategy = override(base.Context.Strategy, layer.Context.Strategy)
 	base.Context.KeepReasoning = override(base.Context.KeepReasoning, layer.Context.KeepReasoning)
 	base.Context.Todo = override(base.Context.Todo, layer.Context.Todo)
+	base.Context.Tool = override(base.Context.Tool, layer.Context.Tool)
 	base.Render.Images = override(base.Render.Images, layer.Render.Images)
 	base.Render.Background = override(base.Render.Background, layer.Render.Background)
 	base.Render.Sidebar = override(base.Render.Sidebar, layer.Render.Sidebar)

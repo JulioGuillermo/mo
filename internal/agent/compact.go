@@ -34,10 +34,10 @@ Use short bullet points.`
 	maxBytesPerToken = 8.0
 )
 
-// needsCompaction is true past compact_at, unless the conversation has barely
+// WillCompact is true past compact_at, unless the conversation has barely
 // grown since the last compaction, which could not get it any smaller. A
 // full window needs it unless the last one could not get below the window.
-func (a *Agent) needsCompaction() bool {
+func (a *Agent) WillCompact() bool {
 	if a.Window <= 0 || a.CompactAt <= 0 {
 		return false
 	}

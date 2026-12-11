@@ -224,7 +224,7 @@ func TestCompactionTriggers(t *testing.T) {
 		agent.historyAtUsage = 2
 		agent.History[2].Text = strings.Repeat("x", 800)
 
-		if !agent.needsCompaction() {
+		if !agent.WillCompact() {
 			t.Errorf("used = %d, should compact", agent.ContextUsed())
 		}
 	})
@@ -332,7 +332,7 @@ func TestRepeatedCompaction(t *testing.T) {
 		agent.historyAtUsage = len(agent.History)
 		agent.sizeAfterCompaction = 990
 
-		if !agent.needsCompaction() {
+		if !agent.WillCompact() {
 			t.Error("a full window should always compact")
 		}
 	})

@@ -376,7 +376,7 @@ func (a *Agent) steps(ctx context.Context, hooks Hooks) error {
 		// An ask of the model's is applied where the auto compaction would
 		// be, before the request, with the turn's calls all answered.
 		ask, hasAsk := a.takeCompactAsk()
-		if hasAsk || a.needsCompaction() {
+		if hasAsk || a.WillCompact() {
 			a.CheckModel(ctx, hooks, CheckCompact)
 		}
 		switch {
@@ -393,7 +393,7 @@ func (a *Agent) steps(ctx context.Context, hooks Hooks) error {
 			} else {
 				a.makeRoomWith(ctx, hooks, ask.instruction, request)
 			}
-		case a.needsCompaction():
+		case a.WillCompact():
 			a.makeRoom(ctx, hooks)
 		}
 		if hasAsk && ask.endTurn {

@@ -12,6 +12,7 @@ package main
 // | SA-08 | Error    | An unknown type is refused, naming the types                             | P1       |
 // | SA-09 | Happy    | The agent tool of the main agent takes type and points to action types   | P0       |
 // | SA-10 | Happy    | The factory builds from the live system, so a refresh reaches later subagents | P0 |
+// | SA-11 | Happy    | The ctx tool is there unless context.tool is off, in the main agent and the subagents | P0 |
 
 import (
 	"context"
@@ -249,6 +250,34 @@ func TestSubagents(t *testing.T) {
 
 		if !strings.HasPrefix(before.System, "BASE") || !strings.HasPrefix(after.System, "FRESH") {
 			t.Errorf("before %q after %q", before.System, after.System)
+		}
+	})
+
+	t.Run("SA-11 the ctx tool is there unless context.tool is off, in the main agent and the subagents", func(t *testing.T) {
+		workDir := isolated(t, providerFile(modelServer(t)))
+		cfg, _ := config.Load(workDir)
+		on := true
+		cfg.Agents.Enabled = &on
+		loaded := testExtensions(t, workDir)
+		loaded.team = team.New()
+		t.Cleanup(loaded.team.Close)
+		policy, _ := permissions.New(permissions.ModeEdits, nil, nil)
+
+		session, err := buildSession(context.Background(), workDir, cfg, sessionChoice{}, loaded)
+		build, _ := subagentBuilder(context.Background(), cfg, chosenProvider{model: "m"}, tools.Env{WorkDir: workDir}, tools.Options{}, policy, nil, team.NewSystem(""), nil)
+		subagent, _ := build(team.Info{ID: 1, Depth: 1, Name: "s"}, nil, parentStub{})
+
+		if err != nil || !slices.Contains(toolNamesOf(session.Agent.Tools), "ctx") || !slices.Contains(toolNamesOf(subagent.Tools), "ctx") {
+			t.Errorf("err %v main %v subagent %v", err, toolNamesOf(session.Agent.Tools), toolNamesOf(subagent.Tools))
+		}
+
+		cfg.Context.Tool = config.ContextToolOff
+		off, err := buildSession(context.Background(), workDir, cfg, sessionChoice{}, loaded)
+		build, _ = subagentBuilder(context.Background(), cfg, chosenProvider{model: "m"}, tools.Env{WorkDir: workDir}, tools.Options{}, policy, nil, team.NewSystem(""), nil)
+		offSubagent, _ := build(team.Info{ID: 1, Depth: 1, Name: "s"}, nil, parentStub{})
+
+		if err != nil || slices.Contains(toolNamesOf(off.Agent.Tools), "ctx") || slices.Contains(toolNamesOf(offSubagent.Tools), "ctx") {
+			t.Errorf("err %v main %v subagent %v", err, toolNamesOf(off.Agent.Tools), toolNamesOf(offSubagent.Tools))
 		}
 	})
 }
