@@ -116,6 +116,9 @@ type Env struct {
 	// Todos is the task list of the conversation; without it there is no
 	// todo tool.
 	Todos *Todos
+	// Context is the agent's context state and compaction; without it there
+	// is no ctx tool.
+	Context *ContextView
 }
 
 // Resolve turns a path from the model into an absolute one, relative paths
@@ -216,6 +219,8 @@ func unavailable(name string, env Env, options Options) bool {
 		return env.Asides == nil
 	case todoToolName:
 		return env.Todos == nil
+	case ctxToolName:
+		return env.Context == nil
 	}
 	return false
 }
@@ -250,7 +255,7 @@ func builtins() []Tool {
 func builtinsWith(searcher web.Searcher) []Tool {
 	return []Tool{
 		bashTool(), readTool(), writeTool(), editTool(), lsTool(), mkdirTool(), rmTool(), grepTool(),
-		memoryTool(), fetchTool(), webSearchTool(searcher), todoTool(), askTool(), gitTool(), titleTool(), uiTool(), agentTool(nil, false), tellParentTool(), peersTool(), btwLogTool(),
+		memoryTool(), fetchTool(), webSearchTool(searcher), todoTool(), ctxTool(), askTool(), gitTool(), titleTool(), uiTool(), agentTool(nil, false), tellParentTool(), peersTool(), btwLogTool(),
 	}
 }
 
