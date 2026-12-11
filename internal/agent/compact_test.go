@@ -31,6 +31,7 @@ package agent
 // | CP-27 | Happy    | An ask under the drop strategy asks no summary and says nothing when there is room | P1 |
 // | CP-28 | Edge     | An ask left by a cleared conversation asks for nothing after            | P2       |
 // | CP-90 | Happy    | Compacting says so while the summary is asked, and stops saying it after | P1    |
+// | CP-91 | Happy    | The summary is watched piece by piece as the model writes it             | P1    |
 
 import (
 	"context"
@@ -365,6 +366,21 @@ func TestCompactActivity(t *testing.T) {
 
 		if err != nil || len(said) != 2 || said[0] != "compacting the conversation" || said[1] != "" {
 			t.Errorf("said = %q err = %v", said, err)
+		}
+	})
+}
+
+func TestCompactText(t *testing.T) {
+	t.Run("CP-91 the summary is watched piece by piece as the model writes it", func(t *testing.T) {
+		provider := &streamingProvider{replies: []streamedReply{{chunks: []string{"- one", "- two"}}}}
+		agent := newAgent(t, provider)
+		agent.History = longHistory()
+		var seen []string
+
+		err := agent.Compact(context.Background(), Hooks{OnCompactText: func(text string) { seen = append(seen, text) }})
+
+		if err != nil || strings.Join(seen, "") != "- one- two" {
+			t.Errorf("seen = %q err = %v", seen, err)
 		}
 	})
 }

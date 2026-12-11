@@ -177,6 +177,9 @@ type Hooks struct {
 	OnToolDone  func(call llm.ToolCall, output string, isError bool)
 	OnUsage     func(llm.Usage)
 	OnCompact   func(before, after int)
+	// OnCompactText carries each piece of the summary as the model writes
+	// it while compacting, so the caller can watch the summary being made.
+	OnCompactText func(text string)
 	// OnActivity says what the agent waits on besides the reply, to show
 	// in place of a plain "working": compacting, judging a command. An
 	// empty text says it is back to the reply.
