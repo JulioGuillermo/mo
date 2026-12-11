@@ -18,6 +18,10 @@ type usageMsg llm.Usage
 
 // activityMsg says what the agent waits on besides the reply.
 type activityMsg string
+
+// compactTextMsg is a piece of the summary as the model writes it while
+// the agent compacts.
+type compactTextMsg string
 type runDoneMsg struct{ err error }
 
 // queuedReadMsg says the model now reads that many queued messages.
@@ -155,6 +159,9 @@ func (b *bridge) hooks() agent.Hooks {
 			b.program.Send(usageMsg(llm.Usage{InputTokens: after}))
 			b.print(b.printer.Note(fmt.Sprintf("context compacted: %s → %s tokens", formatTokens(before), formatTokens(after))))
 		},
+		OnCompactText: func(text string) {
+			b.program.Send(compactTextMsg(text))
+		},
 		Interact: b.interact,
 		OnStep: func(history []llm.Message) {
 			b.send(historyMsg(history))
@@ -174,7 +181,7 @@ func (b *bridge) flushingFirst(hooks agent.Hooks) agent.Hooks {
 		}
 	}
 	onAssistant, onToolStart, onToolDone := hooks.OnAssistant, hooks.OnToolStart, hooks.OnToolDone
-	onActivity, onUsage, onNotice, onLoopCut, onCompact, onQueued, interact := hooks.OnActivity, hooks.OnUsage, hooks.OnNotice, hooks.OnLoopCut, hooks.OnCompact, hooks.OnQueued, hooks.Interact
+	onActivity, onUsage, onNotice, onLoopCut, onCompact, onCompactText, onQueued, interact := hooks.OnActivity, hooks.OnUsage, hooks.OnNotice, hooks.OnLoopCut, hooks.OnCompact, hooks.OnCompactText, hooks.OnQueued, hooks.Interact
 	if onStep := hooks.OnStep; onStep != nil {
 		hooks.OnStep = func(history []llm.Message) { first(func() { onStep(history) })() }
 	}
@@ -197,6 +204,7 @@ func (b *bridge) flushingFirst(hooks agent.Hooks) agent.Hooks {
 	}
 	hooks.OnLoopCut = func(repeated string) { first(func() { onLoopCut(repeated) })() }
 	hooks.OnCompact = func(before, after int) { first(func() { onCompact(before, after) })() }
+	hooks.OnCompactText = func(text string) { first(func() { onCompactText(text) })() }
 	hooks.OnQueued = func(count int) { first(func() { onQueued(count) })() }
 	hooks.Interact = func(ctx context.Context, interaction agent.Interaction) agent.Reply {
 		b.flush()

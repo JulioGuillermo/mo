@@ -158,6 +158,10 @@ type model struct {
 	// one over the screen.
 	btw    *btwRun
 	btwBox *btwBox
+	// compactRun is the summary being written while the agent compacts;
+	// compactWin is its box, open over the screen.
+	compactRun *compacting
+	compactWin *compactBox
 	// promptRead is how far the server is in reading the prompt, when it
 	// says so.
 	promptRead llm.PromptProgress
@@ -602,6 +606,12 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.updateBtwBox(msg)
 		}
 	}
+	if m.compactWin != nil {
+		switch msg.(type) {
+		case tea.KeyPressMsg, tea.MouseClickMsg, tea.MouseWheelMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg:
+			return m.updateCompactBox(msg)
+		}
+	}
 	if m.popup != nil && !isAgentMsg(msg) {
 		if _, tick := msg.(viewerTickMsg); !tick {
 			return m.updatePopup(msg)
@@ -784,7 +794,13 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.forming = forming
 		return m, nil
 	case activityMsg:
+		m.watchCompaction(string(msg))
 		m.activity = string(msg)
+		return m, nil
+	case compactTextMsg:
+		if m.compactRun != nil {
+			m.compactRun.text.WriteString(string(msg))
+		}
 		return m, nil
 	case modelMsg:
 		return m.modelChanged(msg)
@@ -1452,6 +1468,9 @@ func (m model) View() tea.View {
 		if m.btwBox != nil {
 			drawn = m.overBtwBox(drawn)
 		}
+		if m.compactWin != nil && m.compactRun != nil {
+			drawn = m.overCompactBox(drawn)
+		}
 		if m.popup != nil {
 			drawn = m.overPopup(drawn)
 		}
@@ -1528,7 +1547,13 @@ func (m model) upperLayout() (string, []region) {
 		if m.stopping != agent.StopNone {
 			escHint = ""
 		}
-		add(m.stateLine(m.currentState(), elapsed+queued+escHint), nil)
+		tail := elapsed + queued + escHint
+		var watching []region
+		if m.activity == agent.CompactingActivity {
+			tail += " · click to see the summary"
+			watching = append(watching, row(0, func(m model) (tea.Model, tea.Cmd) { return m.openCompactBox() }))
+		}
+		add(m.stateLine(m.currentState(), tail), watching)
 	case m.worked > 0 && m.titling == nil && m.btw == nil:
 		add(dimStyle.Render("  idle · worked "+formatElapsed(m.worked)), nil)
 	}
