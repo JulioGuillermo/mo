@@ -7,6 +7,7 @@ package tui
 // | RS-02 | Happy    | A click on the line of a reasoning opens only that one               | P1       |
 // | RS-03 | Edge     | A run stopped while thinking keeps what was thought, folded           | P2       |
 // | RS-04 | Happy    | Sending reasoning back is saved only when turned on                  | P1       |
+// | RS-05 | Happy    | A click on the thinking being written opens it, and folds it again   | P1       |
 // | RZ-01 | Happy    | After a resize what was printed is drawn again at the new width, once | P0      |
 // | RZ-02 | Edge     | Output that uploads kitty images is not drawn again                  | P1       |
 
@@ -19,6 +20,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/jg/mo/internal/config"
+	"github.com/jg/mo/internal/llm"
 )
 
 func conversationModel() model {
@@ -85,6 +87,41 @@ func TestReasoningBlocks(t *testing.T) {
 		after := updated.(model)
 		if len(after.blocks) != 1 || after.blocks[0].reasoning != "half a thought" || after.blocks[0].open {
 			t.Errorf("blocks = %+v", after.blocks)
+		}
+	})
+
+	t.Run("RS-05 a click on the thinking being written opens it, and folds it again", func(t *testing.T) {
+		m := conversationModel()
+		m.width, m.height = 100, 40
+		m.running = true
+		m = streaming(m, llm.Event{Kind: llm.EventReasoning, Text: "alpha\nbeta\ngamma\ndelta\necho\nfox"})
+
+		// The thinking shows at the head of the reply being written: folded,
+		// its last lines only; a click on its line opens it whole, and a
+		// click on the same line folds it again.
+		thoughtLine := func(m model) int {
+			t.Helper()
+			for y, line := range strings.Split(ansi.Strip(m.View().Content), "\n") {
+				if strings.Contains(line, "thinking…") {
+					return y
+				}
+			}
+			t.Fatalf("no thinking line on screen:\n%s", ansi.Strip(m.View().Content))
+			return -1
+		}
+
+		if strings.Contains(ansi.Strip(m.View().Content), "alpha") {
+			t.Errorf("the thinking is not folded:\n%s", ansi.Strip(m.View().Content))
+		}
+
+		opened := mouseClick(m, 3, thoughtLine(m)).(model)
+		if !strings.Contains(ansi.Strip(opened.View().Content), "alpha") {
+			t.Errorf("the click did not open it:\n%s", ansi.Strip(opened.View().Content))
+		}
+
+		refolded := mouseClick(opened, 3, thoughtLine(opened)).(model)
+		if strings.Contains(ansi.Strip(refolded.View().Content), "alpha") {
+			t.Errorf("the click did not fold it again:\n%s", ansi.Strip(refolded.View().Content))
 		}
 	})
 

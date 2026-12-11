@@ -298,13 +298,37 @@ func (m model) runningCommandAt(y int) (int, bool) {
 
 func (m *model) clickDetails(y int) bool {
 	conversation := m.conversation(m.conversationHeight())
-	i, found := m.conversationLines().blockAt(y + conversation.YOffset())
-	if !found || !m.blocks[i].foldable {
+	row := y + conversation.YOffset()
+	i, found := m.conversationLines().blockAt(row)
+	if !found {
+		return m.clickLiveReasoning(row)
+	}
+	if !m.blocks[i].foldable {
 		return false
 	}
 	m.blocks = slices.Clone(m.blocks)
 	m.blocks[i].open = !m.blocks[i].open
 	m.blocks[i].redraw(m.blocks[i].open)
+	return true
+}
+
+// clickLiveReasoning opens or folds the reasoning being written when the row
+// is among its lines, and tells whether it was. It is not a block: the reply
+// being written is the last part of the conversation, and its reasoning shows
+// at the head of it, open or folded as ctrl+o left it.
+func (m *model) clickLiveReasoning(row int) bool {
+	reasoning := strings.TrimSpace(m.reasoning)
+	if reasoning == "" {
+		return false
+	}
+	live := m.stream == "" && m.formingView() == ""
+	fold := m.printer.fold("reasoning", reasoning, m.showDetails, live)
+	lines := m.conversationLines()
+	start := lines.starts[len(lines.starts)-1]
+	if row < start || row >= start+strings.Count(fold, "\n")+1 {
+		return false
+	}
+	m.showDetails = !m.showDetails
 	return true
 }
 
