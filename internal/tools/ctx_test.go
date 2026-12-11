@@ -118,7 +118,7 @@ func TestCtx(t *testing.T) {
 		registry := ctxTestRegistry(t, ctxTestView(rec))
 
 		output, isError := ctxTestRun(t, registry, `{"action":"write","summary":"- the parser bug","continue":false}`)
-		if isError || output != "summary asked, it takes the place of the history before the next request; the turn ends after it" {
+		if isError || output != "summary asked, it replaces the history before the next request; the turn ends after it" {
 			t.Errorf("output = %q, isError = %v", output, isError)
 		}
 		if len(rec.asked) != 1 || rec.asked[0] != `write "- the parser bug" true` {

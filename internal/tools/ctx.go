@@ -37,7 +37,7 @@ type ContextView struct {
 func ctxTool() Tool {
 	return Tool{
 		Name:        ctxToolName,
-		Description: "Your context window and compaction. status tells how much is used and when the auto compaction triggers; compact and write make room before the next request, compact with an instruction for the summary, write with one you wrote. " + `{"action":"help"} explains each action.`,
+		Description: "Your context window and compaction. status tells how much is used and when the auto compaction triggers; compact and write make room before the next request, compact with an instruction, write with a summary you wrote. " + `{"action":"help"} explains each action.`,
 		Schema: json.RawMessage(`{"type":"object","properties":{
 "action":{"type":"string","enum":["status","compact","write","help"]},
 "instruction":{"type":"string"},"summary":{"type":"string"},"continue":{"type":"boolean"},"topic":{"type":"string"}},"required":["action"]}`),
@@ -49,9 +49,9 @@ func ctxTool() Tool {
 
 var ctxHelp = []helpTopic{
 	{name: "status", text: "how much of the window is used and when the auto compaction triggers"},
-	{name: "compact", text: "make room before the next request: the conversation is summarized; instruction says what the summary must keep"},
-	{name: "write", text: "make room with a summary you wrote yourself, no request asked for it; summary carries the text"},
-	{name: "continue", text: "left out, the turn goes on after making room; false ends the turn there, for when the next task comes from the user"},
+	{name: "compact", text: "make room by summarizing before the next request; instruction says what the summary must keep"},
+	{name: "write", text: "make room with a summary you wrote, no request asked for it"},
+	{name: "continue", text: "left out, the turn goes on; false ends the turn there, when the next task comes from the user"},
 }
 
 func runCtx(_ context.Context, env Env, raw json.RawMessage) (string, error) {
@@ -87,7 +87,7 @@ func runCtx(_ context.Context, env Env, raw json.RawMessage) (string, error) {
 		if err := env.Context.Write(args.Summary, endTurn); err != nil {
 			return "", err
 		}
-		return roomNote("summary asked, it takes the place of the history before the next request", endTurn), nil
+		return roomNote("summary asked, it replaces the history before the next request", endTurn), nil
 	default:
 		return "", fmt.Errorf("action %q: use status, compact, write or help", args.Action)
 	}
