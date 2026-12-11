@@ -114,7 +114,8 @@ func run() error {
 }
 
 // startJobs gives the interactive session its background jobs, killed when
-// mo exits, the title tool, which only it can take, and its subagents.
+// mo exits, the title tool, which only it can take, its subagents, and
+// the interfaces' processes.
 func startJobs(loaded *extensions, workDir string) func() {
 	loaded.jobs = tools.NewJobs(config.SessionDir())
 	loaded.titles = tools.NewTitles()
@@ -126,6 +127,7 @@ func startJobs(loaded *extensions, workDir string) func() {
 	return func() {
 		loaded.peers.Stop()
 		loaded.team.Close()
+		loaded.uis.CloseProcs()
 		loaded.jobs.Close()
 	}
 }

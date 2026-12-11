@@ -269,6 +269,9 @@ type UI struct {
 	// Bare is a plugin's dialog drawn without its frame.
 	Bare   bool `json:"-"`
 	script *uiScript
+	// procs are the processes the interface's script started; they end
+	// with the interface.
+	procs []*uiProc
 }
 
 // Shown is the tree as it is now: the script's changes and what the user
@@ -315,7 +318,13 @@ type UIEvent struct {
 	// Path and Op tell what changed in a file, for Event "fs".
 	Path string
 	Op   string
-	conv string
+	// Kind, Output and Code tell what a process sent, for Event
+	// "proc": the stream it printed on and what it printed, or its end
+	// and the code it ended with.
+	Kind   string
+	Output string
+	Code   int
+	conv   string
 }
 
 // UIError is the action of an event that says a script failed.
@@ -542,12 +551,13 @@ func (u *UIs) startPump() {
 		defer tick.Stop()
 		for range tick.C {
 			u.mu.Lock()
-			if len(u.fsWatches) == 0 {
+			if len(u.fsWatches) == 0 && !u.procWaiting() {
 				u.pumping = false
 				u.mu.Unlock()
 				return
 			}
 			u.pumpFS()
+			u.pumpProcs()
 			u.mu.Unlock()
 		}
 	}()
@@ -577,7 +587,53 @@ func (u *UIs) pumpFS() {
 			if outcome.Removed {
 				u.uis = slices.DeleteFunc(u.uis, func(each *UI) bool { return each == ui })
 				u.dropFSChanges(key)
+				// The processes the interface's script started end with it.
+				u.stopUIProcs(ui)
 				break
+			}
+		}
+	}
+	if remaining < fsPumpBatch {
+		u.save()
+	}
+}
+
+// procWaiting tells whether a process keeps events waiting for the
+// pump; the lock is held.
+func (u *UIs) procWaiting() bool {
+	for _, ui := range u.uis {
+		for _, p := range ui.procs {
+			if len(p.queue) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// pumpProcs gives the waiting output of the processes to the functions
+// of their scripts, a few per run; the lock is held.
+func (u *UIs) pumpProcs() {
+	remaining := fsPumpBatch
+procLoop:
+	for _, ui := range u.uis {
+		if ui.script != nil && ui.script.busy {
+			continue
+		}
+		for _, p := range ui.procs {
+			for len(p.queue) > 0 && remaining > 0 {
+				event := p.queue[0]
+				p.queue = p.queue[1:]
+				remaining--
+				uiEvent := UIEvent{UI: ui.ID, Title: ui.Title, Event: "proc", Kind: event.kind, Output: event.data, Code: event.code, conv: ui.Conversation}
+				outcome := u.runHandler(ui, uiEvent, event.handler)
+				if outcome.Removed {
+					u.uis = slices.DeleteFunc(u.uis, func(each *UI) bool { return each == ui })
+					u.dropFSChanges(fsKey{conv: ui.Conversation, id: ui.ID})
+					// The processes the interface's script started end with it.
+					u.stopUIProcs(ui)
+					break procLoop
+				}
 			}
 		}
 	}
@@ -800,6 +856,10 @@ func (u *UIs) update(id int, title string, tree *UINode, script *string) error {
 		if script != nil {
 			// The script runs anew, and watches afresh.
 			u.dropFSChanges(fsKey{conv: found.Conversation, id: found.ID})
+			// The processes the old script started end with it, and the
+			// new script's processes start without them.
+			u.stopUIProcs(found)
+			next.procs = nil
 		}
 		if err := u.startScript(&next); err != nil {
 			return err
@@ -860,12 +920,15 @@ func collectHandlers(n UINode, names *[]string) {
 func (u *UIs) Remove(id int) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.find(id) == nil {
+	found := u.find(id)
+	if found == nil {
 		return fmt.Errorf("no UI %d", id)
 	}
 	u.uis = slices.DeleteFunc(u.uis, func(each *UI) bool { return each.Conversation == u.conversation && each.ID == id })
 	u.dropFSChanges(fsKey{conv: u.conversation, id: id})
 	u.cancelFSAsks(u.conversation, id, "the interface was removed")
+	// The processes the interface's script started end with it.
+	u.stopUIProcs(found)
 	u.save()
 	return nil
 }
@@ -924,6 +987,8 @@ func (u *UIs) fire(id int, element, event string, at *[2]float64) UIOutcome {
 	if outcome.Removed {
 		u.uis = slices.DeleteFunc(u.uis, func(each *UI) bool { return each == ui })
 		u.dropFSChanges(fsKey{conv: ui.Conversation, id: ui.ID})
+		// The processes the interface's script started end with it.
+		u.stopUIProcs(ui)
 	}
 	u.save()
 	return outcome
@@ -1047,6 +1112,7 @@ fs reads files without asking, relative paths from the working directory: fs.lis
 fs.watch(path, name) calls name on changes of a file or of the entries of a folder: e.type is "fs", with e.path and e.op (create|write|remove|rename|chmod).
 fs.write(path, data), fs.mkdir(path), fs.copy(from, to), fs.move(from, to) and fs.remove(path) change the file system, asking the user's permission for the paths they touch (edit to create or change, remove to delete or move away) and waiting for the answer; each answers nil and the reason when denied or failed. mkdir needs its parent there, remove deletes files and empty folders.
 sh.run(cmd) runs a command, asking the user's permission when no rule of the interface covers it and waiting for the answer; it answers {code, out, err}: what the command printed on each stream and its exit code, 124 when killed for outliving the timeout, and raises when the user denied it or it could not run. sh.run(cmd, {timeout = 60}) lets it run up to 60 seconds, 30 by default and 600 at most.
+proc.start(cmd, options) starts a command apart, its output going to functions of the script as it comes: the options name them, on_out, on_err and on_end, each one of the script's, and the framing, mode = "lines" by default, each complete line, or "chunks", each read as it came. Each event gets e.type (out, err or end), e.data, and e.code at the end. The handle it answers gives the command its stdin with p:write(data) and p:close_in(), ends it with p:kill(), and waits for its end with p:wait(), answering {code, out, err}; p:wait({timeout = 30}) answers what it printed so far with timeout true when the timeout comes first, and the command goes on. It asks the user's permission as sh.run does; its processes end when the interface is removed or its script replaced, and when mo exits.
 ui.set shows its change at once: updating the interface needs no notify. Let it tell you only what you must act on, usually once, with submit.
 ui.set(id, {text=..., ...})  change a node: text, label, value, options, min, max, step, svg, placeholder, title, fg, bg, border, bold, visible, disabled, width, height
 ui.get(id)                   a node's fields, and checked
