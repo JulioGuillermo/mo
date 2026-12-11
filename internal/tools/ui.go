@@ -269,6 +269,9 @@ type UI struct {
 	// Bare is a plugin's dialog drawn without its frame.
 	Bare   bool `json:"-"`
 	script *uiScript
+	// procs are the processes the interface's script started; they end
+	// with the interface.
+	procs []*uiProc
 }
 
 // Shown is the tree as it is now: the script's changes and what the user
@@ -800,6 +803,8 @@ func (u *UIs) update(id int, title string, tree *UINode, script *string) error {
 		if script != nil {
 			// The script runs anew, and watches afresh.
 			u.dropFSChanges(fsKey{conv: found.Conversation, id: found.ID})
+			// The processes the old script started end with it.
+			u.stopUIProcs(found)
 		}
 		if err := u.startScript(&next); err != nil {
 			return err
@@ -860,12 +865,15 @@ func collectHandlers(n UINode, names *[]string) {
 func (u *UIs) Remove(id int) error {
 	u.mu.Lock()
 	defer u.mu.Unlock()
-	if u.find(id) == nil {
+	found := u.find(id)
+	if found == nil {
 		return fmt.Errorf("no UI %d", id)
 	}
 	u.uis = slices.DeleteFunc(u.uis, func(each *UI) bool { return each.Conversation == u.conversation && each.ID == id })
 	u.dropFSChanges(fsKey{conv: u.conversation, id: id})
 	u.cancelFSAsks(u.conversation, id, "the interface was removed")
+	// The processes the interface's script started end with it.
+	u.stopUIProcs(found)
 	u.save()
 	return nil
 }
@@ -924,6 +932,8 @@ func (u *UIs) fire(id int, element, event string, at *[2]float64) UIOutcome {
 	if outcome.Removed {
 		u.uis = slices.DeleteFunc(u.uis, func(each *UI) bool { return each == ui })
 		u.dropFSChanges(fsKey{conv: ui.Conversation, id: ui.ID})
+		// The processes the interface's script started end with it.
+		u.stopUIProcs(ui)
 	}
 	u.save()
 	return outcome
