@@ -22,10 +22,19 @@ package agent
 // | CP-18 | Happy    | With the index on it goes back into the history after a compaction      | P0       |
 // | CP-19 | Happy    | With the index off compaction sends none of it                          | P1       |
 // | CP-20 | Edge     | No memo with a summary sends no index                                   | P2       |
+// | CP-21 | Happy    | An ask of the model's compacts below compact_at, with its instruction   | P0       |
+// | CP-22 | Happy    | A write ask puts the model's summary in, asking no request for it       | P0       |
+// | CP-23 | Happy    | An ask with endTurn ends the turn after making room                     | P0       |
+// | CP-24 | Error    | An empty summary is refused and asks for nothing                        | P1       |
+// | CP-25 | Edge     | The ask kept last is the one applied                                    | P1       |
+// | CP-26 | Happy    | A write ask goes through the drop strategy, the model's summary stands  | P1       |
+// | CP-27 | Happy    | An ask under the drop strategy asks no summary and says nothing when there is room | P1 |
+// | CP-28 | Edge     | An ask left by a cleared conversation asks for nothing after            | P2       |
 // | CP-90 | Happy    | Compacting says so while the summary is asked, and stops saying it after | P1    |
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -215,7 +224,7 @@ func TestCompactionTriggers(t *testing.T) {
 		agent.historyAtUsage = 2
 		agent.History[2].Text = strings.Repeat("x", 800)
 
-		if !agent.needsCompaction() {
+		if !agent.WillCompact() {
 			t.Errorf("used = %d, should compact", agent.ContextUsed())
 		}
 	})
@@ -323,7 +332,7 @@ func TestRepeatedCompaction(t *testing.T) {
 		agent.historyAtUsage = len(agent.History)
 		agent.sizeAfterCompaction = 990
 
-		if !agent.needsCompaction() {
+		if !agent.WillCompact() {
 			t.Error("a full window should always compact")
 		}
 	})
@@ -460,4 +469,247 @@ func messagesText(messages []llm.Message) string {
 		texts = append(texts, message.Text)
 	}
 	return strings.Join(texts, "\n")
+}
+
+// askToolAgent is an agent whose tools hold one that queues a compaction
+// ask the way the ctx tool does, for tests of an ask's way through the
+// loop: queue says what a call queues, its error ending the call as any
+// tool's would.
+func askToolAgent(t *testing.T, provider llm.Provider, queue func(*Agent) error) *Agent {
+	t.Helper()
+	agent := newAgent(t, provider)
+	var others []string
+	for _, name := range tools.BuiltinNames() {
+		if name != "read" {
+			others = append(others, name)
+		}
+	}
+	ask := tools.Tool{
+		Name:        "askcompact",
+		Description: "queues a compaction ask",
+		Schema:      json.RawMessage(`{"type":"object"}`),
+		Run: func(_ context.Context, _ tools.Env, _ json.RawMessage) (string, error) {
+			if err := queue(agent); err != nil {
+				return "", err
+			}
+			return "queued", nil
+		},
+	}
+	agent.Tools = tools.NewRegistry(tools.Env{WorkDir: agent.Tools.WorkDir()}, tools.Options{MaxOutput: 1000, Disabled: others, Extra: []tools.Tool{ask}})
+	return agent
+}
+
+// askCompactCall is the model's call of the tool that queues an ask.
+func askCompactCall() llm.Message {
+	return llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{toolCall("q1", "askcompact", `{}`)}}
+}
+
+func TestCompactAsks(t *testing.T) {
+	t.Run("CP-21 an ask of the model's compacts below compact_at, with its instruction", func(t *testing.T) {
+		provider := &scriptedProvider{replies: []llm.Message{
+			askCompactCall(),
+			{Role: llm.RoleAssistant, Text: "- the parser bug"},
+			{Role: llm.RoleAssistant, Text: "ok"},
+		}}
+		agent := askToolAgent(t, provider, func(a *Agent) error {
+			a.RequestCompact("keep the parser bug", false)
+			return nil
+		})
+		agent.Window, agent.CompactAt = 1000, 0.75
+
+		if err := agent.Run(context.Background(), "next task", Hooks{}); err != nil {
+			t.Fatal(err)
+		}
+
+		if len(provider.requests) != 3 {
+			t.Fatalf("requests = %d", len(provider.requests))
+		}
+		if !strings.Contains(provider.requests[1].System, "keep the parser bug") {
+			t.Errorf("summary system = %q", provider.requests[1].System)
+		}
+		continued := provider.requests[2].Messages
+		if len(continued) != 1 || !strings.Contains(continued[0].Text, "- the parser bug") || !strings.HasSuffix(continued[0].Text, continueWork) {
+			t.Errorf("history after the ask = %+v", continued)
+		}
+	})
+
+	t.Run("CP-22 a write ask puts the model's summary in, asking no request for it", func(t *testing.T) {
+		provider := &scriptedProvider{replies: []llm.Message{
+			askCompactCall(),
+			{Role: llm.RoleAssistant, Text: "ok"},
+		}}
+		agent := askToolAgent(t, provider, func(a *Agent) error {
+			return a.RequestSummary("- done by me", false)
+		})
+		agent.Window, agent.CompactAt = 1000, 0.75
+		agent.History = longHistory()
+		var cut ContextCut
+		var before, after int
+		hooks := Hooks{
+			OnContextCut: func(got ContextCut) { cut = got },
+			OnCompact:    func(b, a int) { before, after = b, a },
+		}
+
+		if err := agent.Run(context.Background(), "next task", hooks); err != nil {
+			t.Fatal(err)
+		}
+
+		if len(provider.requests) != 2 {
+			t.Fatalf("requests = %d, a write ask asks no summary", len(provider.requests))
+		}
+		given := provider.requests[1].Messages
+		if len(given) != 1 || !strings.Contains(given[0].Text, "- done by me") || !strings.Contains(given[0].Text, currentRequestHeader+"next task") {
+			t.Errorf("history after the write = %+v", given)
+		}
+		if !cut.AllGone || cut.Removed <= 0 {
+			t.Errorf("cut = %+v", cut)
+		}
+		if before <= 0 || after <= 0 || after >= before {
+			t.Errorf("before = %d after = %d", before, after)
+		}
+	})
+
+	t.Run("CP-23 an ask with endTurn ends the turn after making room", func(t *testing.T) {
+		provider := &scriptedProvider{replies: []llm.Message{
+			askCompactCall(),
+			{Role: llm.RoleAssistant, Text: "- the parser bug"},
+		}}
+		agent := askToolAgent(t, provider, func(a *Agent) error {
+			a.RequestCompact("", true)
+			return nil
+		})
+		agent.Window, agent.CompactAt = 1000, 0.75
+		ended := 0
+		agent.EndTurn = func(_, _ string, err error) {
+			if err != nil {
+				t.Errorf("turn ended with %v", err)
+			}
+			ended++
+		}
+
+		if err := agent.Run(context.Background(), "task done", Hooks{}); err != nil {
+			t.Fatal(err)
+		}
+
+		if len(provider.requests) != 2 {
+			t.Errorf("requests = %d, the model is not asked again after an endTurn ask", len(provider.requests))
+		}
+		if len(agent.History) != 1 || !strings.Contains(agent.History[0].Text, "- the parser bug") {
+			t.Errorf("history = %+v", agent.History)
+		}
+		if ended != 1 {
+			t.Errorf("EndTurn called %d times", ended)
+		}
+	})
+
+	t.Run("CP-24 an empty summary is refused and asks for nothing", func(t *testing.T) {
+		provider := &scriptedProvider{replies: []llm.Message{
+			askCompactCall(),
+			{Role: llm.RoleAssistant, Text: "ok"},
+		}}
+		agent := askToolAgent(t, provider, func(a *Agent) error {
+			return a.RequestSummary("   ", false)
+		})
+		agent.Window, agent.CompactAt = 1000, 0.75
+
+		if err := agent.Run(context.Background(), "hi", Hooks{}); err != nil {
+			t.Fatal(err)
+		}
+
+		if len(provider.requests) != 2 {
+			t.Fatalf("requests = %d", len(provider.requests))
+		}
+		if len(agent.History) != 4 || !agent.History[2].IsError {
+			t.Errorf("the refusal did not reach the model: %+v", agent.History)
+		}
+	})
+
+	t.Run("CP-25 the ask kept last is the one applied", func(t *testing.T) {
+		provider := &scriptedProvider{replies: []llm.Message{
+			askCompactCall(),
+			{Role: llm.RoleAssistant, Text: "ok"},
+		}}
+		agent := askToolAgent(t, provider, func(a *Agent) error {
+			a.RequestCompact("the first one", false)
+			return a.RequestSummary("- mine", false)
+		})
+		agent.Window, agent.CompactAt = 1000, 0.75
+
+		if err := agent.Run(context.Background(), "go", Hooks{}); err != nil {
+			t.Fatal(err)
+		}
+
+		if len(provider.requests) != 2 {
+			t.Fatalf("requests = %d, the last ask is a write one, asking no summary", len(provider.requests))
+		}
+		given := provider.requests[1].Messages
+		if len(given) != 1 || !strings.Contains(given[0].Text, "- mine") {
+			t.Errorf("history after the write = %+v", given)
+		}
+	})
+
+	t.Run("CP-26 a write ask goes through the drop strategy, the model's summary stands", func(t *testing.T) {
+		provider := &scriptedProvider{replies: []llm.Message{
+			askCompactCall(),
+			{Role: llm.RoleAssistant, Text: "ok"},
+		}}
+		agent := askToolAgent(t, provider, func(a *Agent) error {
+			return a.RequestSummary("- kept by me", false)
+		})
+		agent.Window, agent.CompactAt = 1000, 0.75
+		agent.Strategy = StrategyDrop
+		agent.History = longHistory()
+
+		if err := agent.Run(context.Background(), "go", Hooks{}); err != nil {
+			t.Fatal(err)
+		}
+
+		given := provider.requests[1].Messages
+		if len(given) != 1 || !strings.Contains(given[0].Text, "- kept by me") {
+			t.Errorf("history after the write = %+v", given)
+		}
+	})
+
+	t.Run("CP-27 an ask under the drop strategy asks no summary and says nothing when there is room", func(t *testing.T) {
+		provider := &scriptedProvider{replies: []llm.Message{
+			askCompactCall(),
+			{Role: llm.RoleAssistant, Text: "ok"},
+		}}
+		agent := askToolAgent(t, provider, func(a *Agent) error {
+			a.RequestCompact("keep everything", false)
+			return nil
+		})
+		agent.Window, agent.CompactAt = 1000, 0.75
+		agent.Strategy = StrategyDrop
+		agent.History = longHistory()
+		var notice string
+
+		if err := agent.Run(context.Background(), "go", Hooks{OnNotice: func(text string) { notice = text }}); err != nil {
+			t.Fatal(err)
+		}
+
+		if len(provider.requests) != 2 {
+			t.Fatalf("requests = %d, the drop strategy asks no summary", len(provider.requests))
+		}
+		if notice != "" {
+			t.Errorf("notice = %q, the context was under the target", notice)
+		}
+	})
+
+	t.Run("CP-28 an ask left by a cleared conversation asks for nothing after", func(t *testing.T) {
+		provider := &scriptedProvider{replies: []llm.Message{{Role: llm.RoleAssistant, Text: "ok"}}}
+		agent := newAgent(t, provider)
+		onlyRead(t, agent)
+		agent.Window, agent.CompactAt = 1000, 0.75
+		agent.RequestCompact("keep the parser bug", true)
+		agent.Clear()
+
+		if err := agent.Run(context.Background(), "hi", Hooks{}); err != nil {
+			t.Fatal(err)
+		}
+
+		if len(provider.requests) != 1 || len(agent.History) != 2 {
+			t.Errorf("requests = %d history = %+v", len(provider.requests), agent.History)
+		}
+	})
 }

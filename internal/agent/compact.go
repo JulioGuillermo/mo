@@ -34,10 +34,10 @@ Use short bullet points.`
 	maxBytesPerToken = 8.0
 )
 
-// needsCompaction is true past compact_at, unless the conversation has barely
+// WillCompact is true past compact_at, unless the conversation has barely
 // grown since the last compaction, which could not get it any smaller. A
 // full window needs it unless the last one could not get below the window.
-func (a *Agent) needsCompaction() bool {
+func (a *Agent) WillCompact() bool {
 	if a.Window <= 0 || a.CompactAt <= 0 {
 		return false
 	}
@@ -111,24 +111,29 @@ func (a *Agent) measure(usage llm.Usage) {
 // in progress, from the last user message on, is kept as it is when it takes
 // less than keptTurnShare of the window.
 func (a *Agent) Compact(ctx context.Context, hooks Hooks) error {
-	return a.compact(ctx, hooks, "", true)
+	return a.compact(ctx, hooks, "", true, a.currentRequest)
 }
 
 // CompactWith compacts between turns, as /compact does, with an
 // instruction of the user's for this summary: everything is summed up, as
-// no turn is in progress to keep.
+// no turn is in progress to keep, and nothing but the summary is left, as
+// the next prompt goes on with.
 func (a *Agent) CompactWith(ctx context.Context, hooks Hooks, instruction string) error {
 	a.CheckModel(ctx, hooks, CheckCompact)
-	return a.compact(ctx, hooks, instruction, false)
+	return a.compact(ctx, hooks, instruction, false, "")
 }
 
-func (a *Agent) compact(ctx context.Context, hooks Hooks, instruction string, midTurn bool) error {
+// compact cuts the history down to a summary of it. keepTurn keeps the turn
+// in progress as it is, when it takes less than keptTurnShare of the window;
+// request is what goes on with the summary as the request being worked on,
+// empty for none, as /compact leaves, the next prompt going on with.
+func (a *Agent) compact(ctx context.Context, hooks Hooks, instruction string, keepTurn bool, request string) error {
 	if len(a.History) == 0 {
 		return nil
 	}
 	cut := a.lastUserMessage()
 	kept := a.History[cut:]
-	if !midTurn || cut == 0 || a.estimate(kept) > int(float64(a.Window)*keptTurnShare) {
+	if !keepTurn || cut == 0 || a.estimate(kept) > int(float64(a.Window)*keptTurnShare) {
 		cut = len(a.History)
 		kept = nil
 	}
@@ -142,10 +147,6 @@ func (a *Agent) compact(ctx context.Context, hooks Hooks, instruction string, mi
 		return err
 	}
 	before := a.ContextUsed()
-	request := a.currentRequest
-	if !midTurn {
-		request = ""
-	}
 	whole := slices.Clone(a.History)
 	a.History = withSummary(summary, kept, request)
 	a.History[0].Timing = withSummaryTiming(a.History[0].Timing, timing)
@@ -162,6 +163,88 @@ func (a *Agent) compact(ctx context.Context, hooks Hooks, instruction string, mi
 	}
 	a.step(hooks)
 	return nil
+}
+
+// compactAsk is a compaction the model asked for with the ctx tool, kept
+// until the next step, where the history is cut down to make room: an
+// instruction for the summary the model writes, or summary when the model
+// wrote the summary itself and no request is asked for. endTurn ends the
+// turn once the ask is applied, instead of going on with the new context,
+// where the model asked for room to stop and wait.
+type compactAsk struct {
+	set         bool
+	instruction string
+	summary     string
+	endTurn     bool
+}
+
+// RequestCompact asks for a compaction before the next request, with an
+// instruction for the summary, as the ctx tool's compact action does. The
+// ask waits for the next step, where the history is cut down to make room;
+// endTurn ends the turn once applied, instead of going on with the new
+// context.
+func (a *Agent) RequestCompact(instruction string, endTurn bool) {
+	a.ctxAskMu.Lock()
+	defer a.ctxAskMu.Unlock()
+	a.ctxAsk = compactAsk{set: true, instruction: instruction, endTurn: endTurn}
+}
+
+// RequestSummary asks to make room with a summary the model wrote itself,
+// as the ctx tool's write action does: no request is asked for, and the
+// summary takes the place of the history. An empty summary is refused.
+func (a *Agent) RequestSummary(summary string, endTurn bool) error {
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		return errors.New("the summary is empty")
+	}
+	a.ctxAskMu.Lock()
+	defer a.ctxAskMu.Unlock()
+	a.ctxAsk = compactAsk{set: true, summary: summary, endTurn: endTurn}
+	return nil
+}
+
+// takeCompactAsk gives the ask kept, if any, and clears it.
+func (a *Agent) takeCompactAsk() (compactAsk, bool) {
+	a.ctxAskMu.Lock()
+	defer a.ctxAskMu.Unlock()
+	ask := a.ctxAsk
+	a.ctxAsk = compactAsk{}
+	return ask, ask.set
+}
+
+// clearCompactAsk drops an ask kept from a turn that ended before applying
+// it, as a stop or a failure left one.
+func (a *Agent) clearCompactAsk() {
+	a.ctxAskMu.Lock()
+	defer a.ctxAskMu.Unlock()
+	a.ctxAsk = compactAsk{}
+}
+
+// applySummary puts a summary the model wrote itself in the place of the
+// history, as the ctx tool's write action asks: the model summed the
+// conversation up, so no request is asked for. Everything goes, the turn in
+// progress included, and request goes on with the summary as the request
+// being worked on, empty for none.
+func (a *Agent) applySummary(hooks Hooks, summary, request string) {
+	if len(a.History) == 0 {
+		return
+	}
+	before := a.ContextUsed()
+	whole := slices.Clone(a.History)
+	a.History = withSummary(summary, nil, request)
+	a.History[0].Timing = llm.StartedNow().Ended()
+	a.LastUsage = llm.Usage{}
+	a.historyAtUsage = 0
+	a.sizeAfterCompaction = a.ContextUsed()
+	if hooks.OnContextCut != nil {
+		hooks.OnContextCut(ContextCut{Before: whole, Removed: len(whole), AllGone: true})
+	}
+	a.tellTodos()
+	a.tellIndex()
+	if hooks.OnCompact != nil {
+		hooks.OnCompact(before, a.sizeAfterCompaction)
+	}
+	a.step(hooks)
 }
 
 // tellIndex puts the memo index into the history as a note after a

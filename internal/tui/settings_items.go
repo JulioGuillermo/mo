@@ -588,6 +588,15 @@ func contextItems(model, *settingsMenu) []settingItem {
 					huh.NewOption("none: the model reads it with the todo tool when it wants", string(config.TodoInjectOff)),
 				).Value(&d.todoInject)
 		}},
+		{"Context tool", func(d *settingsDraft) string { return ctxToolChoice(d.ctxTool) }, func(d *settingsDraft) huh.Field {
+			return huh.NewSelect[string]().Title("Context tool").
+				Description("what the ctx tool may do: the model sees the context state and can make room on demand").
+				Options(
+					huh.NewOption("status, compact and write", string(config.ContextToolFull)),
+					huh.NewOption("status only: the model sees the state, but cannot make room", string(config.ContextToolStatus)),
+					huh.NewOption("none: no ctx tool", string(config.ContextToolOff)),
+				).Value(&d.ctxTool)
+		}},
 		{"System prompt", func(d *settingsDraft) string { return textValue(d.systemPrompt) }, func(d *settingsDraft) huh.Field {
 			return huh.NewText().Title("System prompt").Lines(12).Value(&d.systemPrompt)
 		}},
@@ -1114,6 +1123,17 @@ func todoChoice(mode string) string {
 		return "every turn"
 	}
 	return "after compacting"
+}
+
+// ctxToolChoice is the reach of the ctx tool in words for the settings list.
+func ctxToolChoice(reach string) string {
+	switch config.ContextTool(reach) {
+	case config.ContextToolOff:
+		return "none"
+	case config.ContextToolStatus:
+		return "status only"
+	}
+	return "status, compact and write"
 }
 
 func typesListed(listed bool) string {

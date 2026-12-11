@@ -19,9 +19,15 @@ const (
 // threshold. A turn starts at a user message, so no tool result loses its
 // call, and the turn in progress is never dropped.
 func (a *Agent) dropOldest(hooks Hooks) {
+	target := int(float64(a.Window) * a.CompactAt * dropTargetShare)
+	// Under the target there is nothing to drop, as an ask of the model's
+	// can find the context already under it; the auto compaction only comes
+	// here past the threshold, always above the target.
+	if a.ContextUsed() <= target {
+		return
+	}
 	before := a.ContextUsed()
 	whole := slices.Clone(a.History)
-	target := int(float64(a.Window) * a.CompactAt * dropTargetShare)
 	a.LastUsage = llm.Usage{}
 	a.historyAtUsage = 0
 	dropped := 0

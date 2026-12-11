@@ -54,7 +54,7 @@ import (
 func newEnv(t *testing.T) Env {
 	t.Helper()
 	dir := t.TempDir()
-	return Env{WorkDir: dir, Titles: NewTitles(), UIs: NewUIs("", dir), Agents: idleAgents{}, Parent: deafParent{}, Peers: peers.NewNode(t.TempDir()), Asides: NewAsides(), Todos: NewTodos()}
+	return Env{WorkDir: dir, Titles: NewTitles(), UIs: NewUIs("", dir), Agents: idleAgents{}, Parent: deafParent{}, Peers: peers.NewNode(t.TempDir()), Asides: NewAsides(), Todos: NewTodos(), Context: &ContextView{Usage: func() ContextUsage { return ContextUsage{} }}}
 }
 
 // deafParent takes notes and does nothing with them.

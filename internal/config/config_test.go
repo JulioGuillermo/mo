@@ -38,6 +38,7 @@ package config
 // | CF-35 | Happy    | [voice] defaults to text+audio, played at the end and saved; a file changes each part, an unknown mode is refused | P0 |
 // | CF-36 | Happy    | The task list goes back after compacting by default; the three choices are read and another is refused | P0 |
 // | CF-37 | Happy    | The memory index is on by default: 20 memos, 120 chars, by priority | P1       |
+// | CF-38 | Happy    | The ctx tool is full by default; the three choices are read and another is refused | P0      |
 // | CF-38 | Happy    | A file tunes the index; 0 or less is no limit, another sort is refused | P1       |
 // | CF-39 | Happy    | IndexOpts puts unset caps at their defaults and keeps what is set       | P1       |
 
@@ -741,6 +742,37 @@ func TestVoiceSettings(t *testing.T) {
 		}
 
 		for _, content := range []string{"[context]\ntodo = \"sometimes\"\n", "[context]\ntodo = 2\n"} {
+			if _, err := load(t, content); err == nil {
+				t.Errorf("%q was taken", content)
+			}
+		}
+	})
+
+	t.Run("CF-38 the ctx tool is full by default; the three choices are read and another is refused", func(t *testing.T) {
+		load := func(t *testing.T, content string) (Config, error) {
+			t.Helper()
+			configHome := isolatedHome(t)
+			writeConfig(t, filepath.Join(configHome, "mo", "config.toml"), content)
+			return Load(t.TempDir())
+		}
+		defaults, err := load(t, "")
+		if err != nil || defaults.Context.Tool != ContextToolFull {
+			t.Errorf("defaults %+v err = %v", defaults.Context, err)
+		}
+
+		cases := map[string]ContextTool{
+			"[context]\ntool = \"off\"\n":    ContextToolOff,
+			"[context]\ntool = \"status\"\n": ContextToolStatus,
+			"[context]\ntool = \"full\"\n":   ContextToolFull,
+		}
+		for content, want := range cases {
+			cfg, err := load(t, content)
+			if err != nil || cfg.Context.Tool != want {
+				t.Errorf("%q: %q, err = %v, want %q", content, cfg.Context.Tool, err, want)
+			}
+		}
+
+		for _, content := range []string{"[context]\ntool = \"sometimes\"\n", "[context]\ntool = 2\n"} {
 			if _, err := load(t, content); err == nil {
 				t.Errorf("%q was taken", content)
 			}

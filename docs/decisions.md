@@ -98,6 +98,13 @@
   drop again on the next request. A turn starts at a user message, so no tool result is left
   without its call, and the turn in progress is never touched. It costs no model call and keeps
   the recent messages verbatim, but what was dropped is gone; `/compact` still summarizes.
+- The model can ask for compaction itself, with the `ctx` tool: `status` reads the state, `compact`
+  and `write` queue an ask that applies before the next step of the loop, never inside the tool
+  call, where the early calls running in goroutines could race it and the tool calls left pending be
+  lost. `write` takes the summary the model wrote itself, putting it in the history with no request
+  asked for it. `continue` left out or true, the turn goes on after making room; false ends the
+  turn there, for when the next task comes from the user. `context.tool` picks the reach: `full` by
+  default, `status` for status alone, `off` for none, as `tools.disabled` can also do.
 
 ## Memory
 

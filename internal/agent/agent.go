@@ -121,6 +121,12 @@ type Agent struct {
 	sizeAfterCompaction int
 	currentRequest      string
 
+	// ctxAsk is a compaction the model asked for with the ctx tool, kept
+	// until the next step applies it; ctxAskMu guards it against the tool's
+	// goroutine, an early call running while the reply is written.
+	ctxAsk   compactAsk
+	ctxAskMu sync.Mutex
+
 	loops int
 	// Refresh asks the server what it serves now, given the model and window
 	// in use, and answers the ones to go on with; nil when the server cannot
@@ -215,6 +221,9 @@ func (a *Agent) Run(ctx context.Context, prompt string, hooks Hooks) error {
 // what reaches the model differs from it.
 func (a *Agent) RunTyped(ctx context.Context, prompt, typed string, hooks Hooks) error {
 	a.settleUnanswered()
+	// An ask a stopped or failed turn left is dropped: a new prompt goes on
+	// with its own room, not with what the turn before asked for.
+	a.clearCompactAsk()
 	if a.RewritePrompt != nil {
 		prompt = a.RewritePrompt(ctx, prompt)
 	}
@@ -364,11 +373,31 @@ func (a *Agent) steps(ctx context.Context, hooks Hooks) error {
 		a.tellEndedJobs()
 		a.tellNotes()
 		a.deliverQueued(hooks)
-		if a.needsCompaction() {
+		// An ask of the model's is applied where the auto compaction would
+		// be, before the request, with the turn's calls all answered.
+		ask, hasAsk := a.takeCompactAsk()
+		if hasAsk || a.WillCompact() {
 			a.CheckModel(ctx, hooks, CheckCompact)
 		}
-		if a.needsCompaction() {
+		switch {
+		case hasAsk:
+			// The request being worked on goes on with the summary while
+			// the turn goes on; an endTurn ask leaves the summary alone,
+			// as /compact does, the next prompt going on with.
+			request := ""
+			if !ask.endTurn {
+				request = a.currentRequest
+			}
+			if ask.summary != "" {
+				a.applySummary(hooks, ask.summary, request)
+			} else {
+				a.makeRoomWith(ctx, hooks, ask.instruction, request)
+			}
+		case a.WillCompact():
 			a.makeRoom(ctx, hooks)
+		}
+		if hasAsk && ask.endTurn {
+			return nil
 		}
 		early := a.startEarlyCalls(ctx, hooks)
 		replyCtx, replyEnded := a.writingReply(ctx)
@@ -672,14 +701,28 @@ func (a *Agent) TakeConversation(from *Agent) {
 }
 
 // makeRoom shrinks the context before a request, by dropping the oldest
-// turns or by compacting. When compacting fails the turn goes on as it is,
-// and no new attempt is made until the conversation grows.
+// turns or by compacting, keeping the turn in progress and the request
+// being worked on.
 func (a *Agent) makeRoom(ctx context.Context, hooks Hooks) {
+	a.shrink(ctx, hooks, "", true, a.currentRequest)
+}
+
+// makeRoomWith is makeRoom with an instruction for the summary and a
+// request to keep with it, as an ask of the model's carries them: everything
+// is summed up, no turn of the conversation being kept.
+func (a *Agent) makeRoomWith(ctx context.Context, hooks Hooks, instruction, request string) {
+	a.shrink(ctx, hooks, instruction, false, request)
+}
+
+// shrink is makeRoom's body, by the strategy in force. When compacting
+// fails the turn goes on as it is, and no new attempt is made until the
+// conversation grows.
+func (a *Agent) shrink(ctx context.Context, hooks Hooks, instruction string, keepTurn bool, request string) {
 	if a.Strategy == StrategyDrop {
 		a.dropOldest(hooks)
 		return
 	}
-	err := a.Compact(ctx, hooks)
+	err := a.compact(ctx, hooks, instruction, keepTurn, request)
 	if err == nil || ctx.Err() != nil {
 		return
 	}

@@ -162,6 +162,7 @@ func buildSession(ctx context.Context, workDir string, cfg config.Config, choice
 		loaded.todos = tools.NewTodos()
 	}
 	env.Todos = loaded.todos
+	env.Context = contextView(cfg.Context.Tool)
 	if *cfg.Peers.Enabled {
 		env.Peers = loaded.peers
 	}
@@ -205,6 +206,7 @@ func buildSession(ctx context.Context, workDir string, cfg config.Config, choice
 	}
 	registry := tools.NewRegistry(env, options)
 	assistant := newAgent(cfg, chosen, registry, system, confirm, policy)
+	fillContext(env.Context, cfg.Context.Tool, assistant)
 	assistant.RewritePrompt = loaded.plugins.RewritePrompt
 	assistant.BlockToolCall = loaded.plugins.BlockToolCall
 	assistant.AfterToolCall = loaded.plugins.AfterToolCall
@@ -373,11 +375,43 @@ func toolDescriptions(hub *mcphub.Hub, loaded *plugins.Set) map[string]string {
 	return descriptions
 }
 
+// toolEnv is the environment the tools of a session run in.
 func toolEnv(workDir, memoryDir string) tools.Env {
 	return tools.Env{
 		WorkDir:        workDir,
 		ProtectedPaths: []string{filepath.Dir(config.UserFile()), config.ProjectDir(workDir), config.LegacyProjectFile(workDir), memoryDir},
 		MemoryDir:      memoryDir,
+	}
+}
+
+// contextView is the ctx tool's view of an agent, empty until fillContext
+// gives it one; nil when context.tool is off, and the registry then does not
+// declare the tool.
+func contextView(tool config.ContextTool) *tools.ContextView {
+	if tool == config.ContextToolOff {
+		return nil
+	}
+	return &tools.ContextView{}
+}
+
+// fillContext gives the ctx tool's view its agent: status reads the agent's
+// state; compact and write ask it to make room before the next request, all
+// but status when the tool is at status. At off there is no view to fill.
+func fillContext(view *tools.ContextView, tool config.ContextTool, a *agent.Agent) {
+	if view == nil {
+		return
+	}
+	view.Usage = func() tools.ContextUsage {
+		return tools.ContextUsage{
+			Used:        a.ContextUsed(),
+			Window:      a.ContextWindow(),
+			CompactAt:   a.CompactAt,
+			WillCompact: a.WillCompact(),
+		}
+	}
+	if tool == config.ContextToolFull {
+		view.Compact = a.RequestCompact
+		view.Write = a.RequestSummary
 	}
 }
 
