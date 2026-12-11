@@ -1280,6 +1280,23 @@
   next run of it is refused at once, without asking, and the script hears why. The wait for the
   answer is the script's working time, given again once the answer arrives and once the command
   has run, so neither a slow answer nor a long command kills it.
+- Scripts keep processes running with `proc.start`, for a log followed as it grows or a server
+  talked to over stdio: the command runs apart from mo's terminal, its output going to functions
+  of the script as it comes. The options name those functions, `on_out`, `on_err` and `on_end`,
+  each one of the script's, and the framing the output arrives in: `lines`, each complete line,
+  the default for logs, or `chunks`, each read as it came, for a protocol of the script's own.
+  The answer is a handle: `p:write` and `p:close_in` give the command its stdin, `p:kill` ends it,
+  and `p:wait` waits for its end, as `sh.run` blocks and gives `{code, out, err}`; a
+  `{timeout = 30}` wait answers what the command printed so far with `timeout` true when the
+  timeout comes first, and the command goes on. The permission is asked as `sh.run` asks it, by
+  the interface's rules.
+- A process ends when its script is replaced, when its interface is removed however that comes
+  about, and when mo itself exits; a handle left behind does not end it, since a script may mean
+  to keep a process running past the call that started it. What a process prints is kept as
+  `sh.run` keeps it, head and tail, and its events queue as the file changes queue, the oldest
+  dropped past 256, the pump giving them to their functions a few at a time. A wait takes the
+  process's time, not the event's: the lock is let go while it waits, as for a command, and the
+  script gets its deadline again once the wait ends.
 
 ## /view
 

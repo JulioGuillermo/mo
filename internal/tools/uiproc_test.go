@@ -18,6 +18,10 @@ package tools
 // | PR-14 | Error    | proc.start refuses options it does not know and a mode it lacks          | P0       |
 // | PR-15 | Error    | a function proc.start names may come below the call, and must exist      | P0       |
 // | PR-16 | Error    | a denied command raises, and the error reaches the model                 | P0       |
+// | PR-17 | Happy    | removing the interface ends the processes it started                     | P0       |
+// | PR-18 | Happy    | replacing the script ends the processes of the old one                   | P0       |
+// | PR-19 | Happy    | CloseProcs ends every process, as mo exits                               | P0       |
+// | PR-20 | Happy    | chunks framing gives the script the bytes as they came                   | P0       |
 
 import (
 	"fmt"
@@ -84,6 +88,17 @@ func procState(t *testing.T, startFn func(cmd string, handlers procHandlers, mod
 	state.SetGlobal("proc", uiProcs{startFn: startFn}.table(state))
 	t.Cleanup(func() { state.Close() })
 	return state
+}
+
+// waitProcGone waits for a process to end, the killing taking its time.
+func waitProcGone(t *testing.T, pid int) {
+	t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if !proctree.Alive(pid) {
+			return
+		}
+	}
+	t.Fatalf("the process %d is still alive", pid)
 }
 
 func TestUIProc(t *testing.T) {
@@ -388,5 +403,53 @@ end`)
 		if !strings.Contains(ui.Error, "denied") {
 			t.Errorf("UI error = %q, want the denial", ui.Error)
 		}
+	})
+
+	t.Run("PR-17 removing the interface ends the processes it started", func(t *testing.T) {
+		uis, ui := procUI(t)
+		p := procStart(t, uis, ui, "sleep 30", procHandlers{}, procLines)
+		pid := p.cmd.Process.Pid
+		if err := uis.Remove(ui.ID); err != nil {
+			t.Fatalf("remove: %s", err)
+		}
+		waitProcGone(t, pid)
+	})
+
+	t.Run("PR-18 replacing the script ends the processes of the old one", func(t *testing.T) {
+		uis, ui := procUI(t)
+		p := procStart(t, uis, ui, "sleep 30", procHandlers{}, procLines)
+		pid := p.cmd.Process.Pid
+		script := "function save(e) end"
+		if err := uis.update(ui.ID, "", nil, &script); err != nil {
+			t.Fatalf("update: %s", err)
+		}
+		waitProcGone(t, pid)
+		if live := fsLive(uis, ui.ID); len(live.procs) != 0 {
+			t.Errorf("procs = %+v, want none kept", live.procs)
+		}
+	})
+
+	t.Run("PR-19 CloseProcs ends every process, as mo exits", func(t *testing.T) {
+		uis, ui := procUI(t)
+		p := procStart(t, uis, ui, "sleep 30", procHandlers{}, procLines)
+		pid := p.cmd.Process.Pid
+		uis.CloseProcs()
+		waitProcGone(t, pid)
+	})
+
+	t.Run("PR-20 chunks framing gives the script the bytes as they came", func(t *testing.T) {
+		uis, id := shUI(t, `
+chunks = {}
+function save(e)
+	proc.start("printf 'x\\ny'", {on_out = "on_log", mode = "chunks"})
+end
+function on_log(e)
+	table.insert(chunks, e.data)
+	ui.set("label", {text = table.concat(chunks)})
+end`)
+		procRule(t, uis, id, "printf *")
+		uis.Fire(id, "go", "click")
+		ui := fsLive(uis, id)
+		waitFS(t, "the chunks", func() bool { return fsLabel(uis, ui) == "x\ny" })
 	})
 }
