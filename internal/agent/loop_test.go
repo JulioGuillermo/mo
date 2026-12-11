@@ -667,7 +667,7 @@ func TestLoopGaps(t *testing.T) {
 		provider := &streamingProvider{replies: []streamedReply{looping}}
 		agent, _ := guardedAgent(t, provider)
 
-		_, err := agent.summarize(ctx, []llm.Message{{Role: llm.RoleUser, Text: "go"}}, "")
+		_, err := agent.summarize(ctx, Hooks{}, []llm.Message{{Role: llm.RoleUser, Text: "go"}}, "")
 
 		if err == nil || !strings.Contains(err.Error(), "kept repeating") || provider.cancelled != 1 {
 			t.Errorf("err = %v cancelled = %d", err, provider.cancelled)

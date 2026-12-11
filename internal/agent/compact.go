@@ -140,7 +140,7 @@ func (a *Agent) compact(ctx context.Context, hooks Hooks, instruction string, ke
 
 	hooks.activity(CompactingActivity)
 	timing := llm.StartedNow()
-	summary, err := a.summarize(ctx, a.History[:cut], instruction)
+	summary, err := a.summarize(ctx, hooks, a.History[:cut], instruction)
 	timing.Ended()
 	hooks.activity("")
 	if err != nil {
@@ -265,7 +265,7 @@ func (a *Agent) tellIndex() {
 
 // summarize sends the history as a plain-text transcript, without tools, so
 // the model can only answer in text and the request fits in the window.
-func (a *Agent) summarize(ctx context.Context, history []llm.Message, instruction string) (string, error) {
+func (a *Agent) summarize(ctx context.Context, hooks Hooks, history []llm.Message, instruction string) (string, error) {
 	prompt := a.compactSystem(instruction)
 	transcript := transcriptOf(history)
 	if a.Window > 0 {
@@ -285,6 +285,9 @@ func (a *Agent) summarize(ctx context.Context, history []llm.Message, instructio
 	}
 	repeated := ""
 	response, err := a.Provider.Stream(streamCtx, request, func(event llm.Event) {
+		if event.Kind == llm.EventText && hooks.OnCompactText != nil {
+			hooks.OnCompactText(event.Text)
+		}
 		if watch != nil && repeated == "" {
 			if repeated = watch.add(event); repeated != "" {
 				cancel()
