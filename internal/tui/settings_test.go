@@ -22,6 +22,7 @@ package tui
 // | SD-18 | Error    | A loop repeat count below 2 is refused with the field name           | P2       |
 // | SD-19 | Happy    | Sending the task list back is saved only when it is not the default  | P1       |
 // | SD-20 | Happy    | The memo index settings are saved only when they differ from the default, a bad cap is refused | P1 |
+// | SD-21 | Happy    | The ctx tool's reach is saved only when it is not the default       | P1       |
 
 import (
 	"strings"
@@ -292,6 +293,25 @@ func TestTodoInjectSetting(t *testing.T) {
 
 		if untouched.Context.Todo != "" || compacting.Context.Todo != "" || eachTurn.Context.Todo != config.TodoInjectTurn {
 			t.Errorf("untouched = %q compacting = %q each turn = %q", untouched.Context.Todo, compacting.Context.Todo, eachTurn.Context.Todo)
+		}
+	})
+}
+
+func TestContextToolSetting(t *testing.T) {
+	t.Run("SD-21 the ctx tool's reach is saved only when it is not the default", func(t *testing.T) {
+		untouched, _ := defaultDraft().applyTo(config.Config{Provider: "llama-server"}, nil)
+		defaulted := defaultDraft()
+		defaulted.ctxTool = string(config.ContextToolFull)
+		full, _ := defaulted.applyTo(config.Config{Provider: "llama-server"}, nil)
+		status := defaultDraft()
+		status.ctxTool = string(config.ContextToolStatus)
+		statusOnly, _ := status.applyTo(config.Config{Provider: "llama-server"}, nil)
+		off := defaultDraft()
+		off.ctxTool = string(config.ContextToolOff)
+		none, _ := off.applyTo(config.Config{Provider: "llama-server"}, nil)
+
+		if untouched.Context.Tool != "" || full.Context.Tool != "" || statusOnly.Context.Tool != config.ContextToolStatus || none.Context.Tool != config.ContextToolOff {
+			t.Errorf("untouched = %q full = %q status only = %q none = %q", untouched.Context.Tool, full.Context.Tool, statusOnly.Context.Tool, none.Context.Tool)
 		}
 	})
 }
