@@ -2,13 +2,14 @@ package tui
 
 // Test Traceability Table
 // | ID    | Category | Description                                                              | Priority |
-// | CX-01 | Happy    | A cut of the context keeps the conversation as it was and goes on in a compact: one that names it | P0 |
-// | CX-02 | Edge     | A second cut is titled compact: and the first title, not stacked, and names the one before | P1 |
-// | CX-03 | Happy    | A fork and a rewind are titled fork: and the title of the one they came from | P0       |
-// | CX-04 | Edge     | A title the user changed replaces fork: and compact:, and the prefixes do not stack | P0   |
+// | CX-01 | Happy    | A cut of the context keeps the conversation as it was and goes on in a compact 1: one that names it | P0 |
+// | CX-02 | Edge     | A second cut is numbered after the first, compact 2:, and names the one before | P1 |
+// | CX-03 | Happy    | A fork and a rewind of it are titled fork 1: and fork 2: and the title of the one they came from | P0 |
+// | CX-04 | Edge     | A title the user changed replaces the prefixes, and the prefixes do not stack | P0   |
 // | CX-05 | Edge     | Between the cut and the step that follows, nothing of the old history is saved under the new one | P0 |
 // | CX-06 | Happy    | The conversation as it was can be resumed whole                          | P0       |
 // | CX-07 | Happy    | A cut repositions the asides: those whose messages stay draw in place on resume, the ones it took are not drawn but stay to read | P0 |
+// | CX-08 | Happy    | Two forks of the same conversation are numbered, fork 1 and fork 2       | P1       |
 
 import (
 	"slices"
@@ -54,7 +55,7 @@ func byTitle(infos []sessions.Info, title string) (sessions.Info, bool) {
 }
 
 func TestContextCutConversations(t *testing.T) {
-	t.Run("CX-01 a cut of the context keeps the conversation as it was and goes on in a compact: one that names it", func(t *testing.T) {
+	t.Run("CX-01 a cut of the context keeps the conversation as it was and goes on in a compact 1: one that names it", func(t *testing.T) {
 		m := savedChat(t)
 		oldID := m.thread.id
 
@@ -65,7 +66,7 @@ func TestContextCutConversations(t *testing.T) {
 		infos := saved(m)
 
 		old, hasOld := byTitle(infos, "list the files")
-		child, hasChild := byTitle(infos, "compact: list the files")
+		child, hasChild := byTitle(infos, "compact 1: list the files")
 		if len(infos) != 2 || !hasOld || !hasChild || old.ID != oldID || child.Parent != oldID || child.ID == oldID {
 			t.Fatalf("infos = %+v", infos)
 		}
@@ -76,7 +77,7 @@ func TestContextCutConversations(t *testing.T) {
 		}
 	})
 
-	t.Run("CX-02 a second cut is titled compact: and the first title, not stacked, and names the one before", func(t *testing.T) {
+	t.Run("CX-02 a second cut is numbered after the first, compact 2:, and names the one before", func(t *testing.T) {
 		m := savedChat(t)
 		m.session.Agent.History = summarized
 		updated, cmd := m.Update(cutOf(chat, len(chat), true))
@@ -92,19 +93,14 @@ func TestContextCutConversations(t *testing.T) {
 		m = run(t, m, m.saveConversation())
 		infos := saved(m)
 
-		titled := 0
-		for _, info := range infos {
-			if info.Title == "compact: list the files" {
-				titled++
-			}
-		}
+		first, _ := sessions.Load(config.SessionDir(), firstChild)
 		last, _ := sessions.Load(config.SessionDir(), m.thread.id)
-		if len(infos) != 3 || titled != 2 || last.Parent != firstChild || last.Title != "compact: list the files" {
-			t.Errorf("infos = %+v last = %+v", infos, last.Info)
+		if len(infos) != 3 || first.Title != "compact 1: list the files" || last.Parent != firstChild || last.Title != "compact 2: list the files" {
+			t.Errorf("infos = %+v first = %+v last = %+v", infos, first.Info, last.Info)
 		}
 	})
 
-	t.Run("CX-03 a fork and a rewind are titled fork: and the title of the one they came from", func(t *testing.T) {
+	t.Run("CX-03 a fork and a rewind of it are titled fork 1: and fork 2: and the title of the one they came from", func(t *testing.T) {
 		m := savedChat(t)
 
 		forked, cmd := m.fork()
@@ -112,27 +108,29 @@ func TestContextCutConversations(t *testing.T) {
 		prompts := m.session.Agent.Prompts()
 		rewound, _ := m.rewind(prompts[1])
 
-		if m.thread.title != "fork: list the files" || rewound.(model).thread.title != "fork: list the files" {
+		if m.thread.title != "fork 1: list the files" || rewound.(model).thread.title != "fork 2: list the files" {
 			t.Errorf("fork %q rewind %q", m.thread.title, rewound.(model).thread.title)
 		}
-		if _, ok := byTitle(saved(m), "fork: list the files"); !ok {
+		if _, ok := byTitle(saved(m), "fork 1: list the files"); !ok {
 			t.Errorf("not saved as fork: %+v", saved(m))
 		}
 	})
 
-	t.Run("CX-04 a title the user changed replaces fork: and compact:, and the prefixes do not stack", func(t *testing.T) {
+	t.Run("CX-04 a title the user changed replaces the prefixes, and the prefixes do not stack", func(t *testing.T) {
 		cases := map[string]string{
-			"list the files":                "fork: list the files",
-			"compact: list the files":       "fork: list the files",
-			"fork: compact: list the files": "fork: list the files",
+			"list the files":                "fork 1: list the files",
+			"compact: list the files":       "fork 1: list the files",
+			"fork: compact: list the files": "fork 1: list the files",
+			"compact 2: list the files":     "fork 1: list the files",
 			"":                              "",
 		}
 		for title, want := range cases {
-			if got := derivedTitle(forkPrefix, title); got != want {
+			if got := derivedTitle(forkKind, 1, title); got != want {
 				t.Errorf("fork of %q = %q, want %q", title, got, want)
 			}
 		}
-		if derivedTitle(compactPrefix, "fork: x") != "compact: x" || !derivedFrom("fork: x") || !derivedFrom("compact: x") || derivedFrom("my own name") {
+		if derivedTitle(compactKind, 1, "fork: x") != "compact 1: x" ||
+			!derivedFrom("fork 2: x") || !derivedFrom("compact: x") || derivedFrom("my own name") {
 			t.Error("prefixes read wrong")
 		}
 
@@ -146,7 +144,7 @@ func TestContextCutConversations(t *testing.T) {
 		}
 		again, cmd := m.fork()
 		m = run(t, again.(model), cmd)
-		if m.thread.title != "fork: auth rework" {
+		if m.thread.title != "fork 1: auth rework" {
 			t.Errorf("fork of the renamed: %q", m.thread.title)
 		}
 	})
@@ -227,6 +225,27 @@ func TestContextCutConversations(t *testing.T) {
 			strings.Index(shownBack, "btw #1") > strings.Index(shownBack, "btw #2") ||
 			strings.Index(shownBack, "btw #2") > strings.Index(shownBack, "None.") {
 			t.Errorf("resumed the conversation as it was:\n%s", shownBack)
+		}
+	})
+
+	t.Run("CX-08 two forks of the same conversation are numbered, fork 1 and fork 2", func(t *testing.T) {
+		m := savedChat(t)
+		oldID := m.thread.id
+
+		forked, cmd := m.fork()
+		m = run(t, forked.(model), cmd)
+		if _, ok := byTitle(saved(m), "fork 1: list the files"); !ok {
+			t.Fatalf("first fork: %+v", saved(m))
+		}
+
+		back := m
+		back.session.Agent = m.session.Agent
+		back = run(t, back, loadConversation(oldID))
+		forked, cmd = back.fork()
+		back = run(t, forked.(model), cmd)
+
+		if back.thread.title != "fork 2: list the files" {
+			t.Errorf("second fork of the same: %q", back.thread.title)
 		}
 	})
 }

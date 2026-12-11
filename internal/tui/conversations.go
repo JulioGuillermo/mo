@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"image/color"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -132,48 +134,106 @@ func (m *model) conversationRecord(history []llm.Message) (sessions.Record, bool
 	return record, true
 }
 
+// A conversation that came from another carries its kind and a number
+// telling it from the other derived ones of the same kind and title:
+// `compact 1: list the files`, `fork 2: list the files`. The numbers came
+// after the prefixes stood alone, `compact: `, `fork: `, which are still
+// read, numbered 0.
 const (
-	forkPrefix    = "fork: "
-	compactPrefix = "compact: "
+	forkKind    = "fork"
+	compactKind = "compact"
 )
 
-// baseTitle is a title without the fork: or compact: a conversation that came
-// from another carries, as many as there are.
+// derivedRE matches the prefix a derived conversation carries: its kind,
+// its number when it has one, and the colon before the title.
+var derivedRE = regexp.MustCompile(`^(fork|compact)(?: (\d+))?: `)
+
+// derivedOf is the kind and number the prefix of a title carries, and
+// whether it carries one: `compact 2: x` is compact, 2, true; `compact: x`
+// is compact, 0, true; a title that names itself carries none.
+func derivedOf(title string) (kind string, number int, ok bool) {
+	parts := derivedRE.FindStringSubmatch(title)
+	if parts == nil {
+		return "", 0, false
+	}
+	number, _ = strconv.Atoi(parts[2])
+	return parts[1], number, true
+}
+
+// baseTitle is a title without the fork or compact prefix, numbered or
+// not, a conversation that came from another carries, as many as there are.
 func baseTitle(title string) string {
 	for {
-		switch {
-		case strings.HasPrefix(title, forkPrefix):
-			title = strings.TrimPrefix(title, forkPrefix)
-		case strings.HasPrefix(title, compactPrefix):
-			title = strings.TrimPrefix(title, compactPrefix)
-		default:
+		loc := derivedRE.FindStringIndex(title)
+		if loc == nil {
 			return title
 		}
+		title = title[loc[1]:]
 	}
 }
 
-// derivedTitle is the title of a conversation that came from another: fork:
-// or compact: and the title the old one had, without the prefix it had. Until
+// derivedTitle is the title of a conversation that came from another: the
+// kind, the number telling it from the other derived ones of the same kind
+// and title, and the title the old one had, without the prefix it had. Until
 // the old one has a title it has none either, and is named by its first prompt
 // as any.
-func derivedTitle(prefix, title string) string {
+func derivedTitle(kind string, number int, title string) string {
 	if base := baseTitle(title); base != "" {
-		return prefix + base
+		return fmt.Sprintf("%s %d: %s", kind, number, base)
 	}
 	return ""
 }
 
 // derivedFrom tells whether a title still says it came from another conversation.
 func derivedFrom(title string) bool {
-	return strings.HasPrefix(title, forkPrefix) || strings.HasPrefix(title, compactPrefix)
+	_, _, ok := derivedOf(title)
+	return ok
+}
+
+// nextDerivedTitle titles a conversation that came from the current one:
+// the kind, a number telling it from the other derived ones of the same
+// kind and title, and the title without the prefix the old one had. The
+// number counts the saved conversations and the current one, which may not
+// be saved yet, so that no two of them share it in /resume.
+func (m model) nextDerivedTitle(kind string) string {
+	base := baseTitle(m.thread.title)
+	if base == "" {
+		return ""
+	}
+	titles := []string{m.thread.title}
+	for _, info := range savedConversations(m) {
+		titles = append(titles, info.Title)
+	}
+	return derivedTitle(kind, nextNumber(titles, kind, base), m.thread.title)
+}
+
+// savedConversations are the conversations saved for the working directory.
+func savedConversations(m model) []sessions.Info {
+	infos, _ := sessions.List(config.SessionDir(), config.ProjectKey(m.session.WorkDir))
+	return infos
+}
+
+// nextNumber is the number a new derived title takes: one more than the
+// highest the titles carry for the kind on the base title, so that no two
+// derived conversations of the same kind and title share it. A title
+// carrying no such prefix counts as 0.
+func nextNumber(titles []string, kind, base string) int {
+	number := 0
+	for _, title := range titles {
+		if k, n, ok := derivedOf(title); ok && k == kind && baseTitle(title) == base {
+			number = max(number, n)
+		}
+	}
+	return number + 1
 }
 
 // contextCut keeps the conversation as it was when the agent cut its history
 // down to make room, summed up or dropped, and goes on in a conversation of its
-// own that names it as its parent, titled compact: and the old title: what was
-// said before is not lost, and /resume goes back to it. The asides are
-// repositioned once the conversation as it was is kept: those the cut took
-// lose their place and stop being drawn, the others shift by the cut.
+// own that names it as its parent, titled compact, numbered after the other
+// cuts of the same title, and the old title: what was said before is not
+// lost, and /resume goes back to it. The asides are repositioned once the
+// conversation as it was is kept: those the cut took lose their place and
+// stop being drawn, the others shift by the cut.
 func (m model) contextCut(cut contextCutMsg) (tea.Model, tea.Cmd) {
 	m.ensureThread()
 	record, kept := m.conversationRecord(cut.Before)
@@ -184,7 +244,7 @@ func (m model) contextCut(cut contextCutMsg) (tea.Model, tea.Cmd) {
 		save = func() tea.Msg { return savedMsg{err: saveInOrder(number, record)} }
 	}
 	m.cutAsides(cut.Removed, cut.AllGone)
-	m.thread = conversation{parent: m.thread.id, title: derivedTitle(compactPrefix, m.thread.title)}
+	m.thread = conversation{parent: m.thread.id, title: m.nextDerivedTitle(compactKind)}
 	m.ensureThread()
 	// What the last step left is the history as it was: the next step, which
 	// follows at once, brings the cut one.
@@ -363,7 +423,7 @@ func (m model) fork() (tea.Model, tea.Cmd) {
 	if len(m.session.Agent.History) == 0 {
 		return m.emit(m.printer.Note("nothing to fork yet"))
 	}
-	m.thread = conversation{parent: m.thread.id, title: derivedTitle(forkPrefix, m.thread.title)}
+	m.thread = conversation{parent: m.thread.id, title: m.nextDerivedTitle(forkKind)}
 	save := m.saveConversation()
 	updated, note := m.emit(m.printer.Note("forked: you go on in a copy; the original stays in /resume"))
 	return updated, tea.Batch(save, note)
@@ -402,7 +462,7 @@ func (m model) pickPrompt() (tea.Model, tea.Cmd) {
 // rewind goes on from before a prompt, in a fork, with the prompt in the
 // input to edit. The fork is saved once its first turn ends.
 func (m model) rewind(prompt agent.Prompt) (tea.Model, tea.Cmd) {
-	m.thread = conversation{parent: m.thread.id, title: derivedTitle(forkPrefix, m.thread.title), forked: sessions.Title(prompt.Text)}
+	m.thread = conversation{parent: m.thread.id, title: m.nextDerivedTitle(forkKind), forked: sessions.Title(prompt.Text)}
 	m.session.Agent.Rewind(prompt.Index)
 	m.keepAsidesBefore(len(m.session.Agent.History))
 	m.usage = llm.Usage{}
