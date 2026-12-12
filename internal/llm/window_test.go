@@ -5,7 +5,7 @@ package llm
 // | WN-01 | Happy    | The model's entry in /models gives its context, in the names servers use      | P0       |
 // | WN-02 | Happy    | Ollama gives the context the model is loaded with, else its num_ctx, else its most | P0  |
 // | WN-03 | Happy    | LM Studio gives the loaded context, else the most                            | P1       |
-// | WN-04 | Happy    | Gemini's own model API gives the input limit, with the key as key=            | P0       |
+// | WN-04 | Happy    | Gemini's own model API gives the input limit, with the key as a header         | P0       |
 // | WN-05 | Happy    | Anthropic's Models API gives max_input_tokens                                 | P1       |
 // | WN-06 | Edge     | A server that says nothing gives 0                                            | P1       |
 // | WN-07 | Happy    | ClearSlots erases every slot llama-server lists                               | P0       |
@@ -80,15 +80,15 @@ func TestModelWindow(t *testing.T) {
 		}
 	})
 
-	t.Run("WN-04 Gemini's own model API gives the input limit, with the key as key=", func(t *testing.T) {
+	t.Run("WN-04 Gemini's own model API gives the input limit, with the key as a header", func(t *testing.T) {
 		server, seen := windowServer(t, map[string]string{"GET /v1beta/models/gemini-3.5-flash-lite": `{"inputTokenLimit":1048576}`})
 		gemini := &OpenAI{BaseURL: server.URL + "/v1beta/openai", APIKey: "AIza-test"}
 
 		size := gemini.geminiWindow(context.Background(), "models/gemini-3.5-flash-lite")
 
 		request := (*seen)[0]
-		if size != 1048576 || request.URL.Query().Get("key") != "AIza-test" || request.Header.Get("Authorization") != "" {
-			t.Errorf("size %d key %q auth %q", size, request.URL.Query().Get("key"), request.Header.Get("Authorization"))
+		if size != 1048576 || request.Header.Get("x-goog-api-key") != "AIza-test" || request.URL.Query().Get("key") != "" {
+			t.Errorf("size %d key %q in url %q", size, request.Header.Get("x-goog-api-key"), request.URL.Query().Get("key"))
 		}
 	})
 
