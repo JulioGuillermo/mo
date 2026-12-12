@@ -23,8 +23,9 @@ const ExecPerm = "exec"
 // when the interface keeps no rule covering every part of it. The lock
 // is held, as it is for every script that runs; while the answer is
 // awaited it is let go, and it waits as long as it takes, as the fs
-// asks do. A part that writes a file or runs code mo cannot read asks
-// every time, as a rule alone never lets it through.
+// asks do. A part that runs code mo cannot read asks every time, as a rule
+// alone never lets it through, and a pipe or a write asks unless a rule of
+// its own covers it.
 func (u *UIs) execPermission(ui *UI, cmd string) error {
 	text := strings.Join(strings.Fields(cmd), " ")
 	if text == "" {
@@ -56,6 +57,13 @@ func (u *UIs) execPermission(ui *UI, cmd string) error {
 		}
 		if verdict != permissions.Allowed || part.HeldBack() {
 			unknown = append(unknown, part)
+			continue
+		}
+		for _, junction := range part.Junctions() {
+			if verdict, _ := policy.CheckJunction(junction); verdict != permissions.Allowed {
+				unknown = append(unknown, permissions.Command{Text: junction.Text})
+				break
+			}
 		}
 	}
 	if len(unknown) == 0 {

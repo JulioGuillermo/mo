@@ -623,6 +623,23 @@ func (d *settingsDraft) tryRules() string {
 		default:
 			line += "asks"
 		}
+		for _, junction := range command.Junctions() {
+			kind := "write"
+			if junction.Pipe {
+				kind = "pipe"
+			}
+			jverdict, jrule := policy.CheckJunction(junction)
+			switch jverdict {
+			case permissions.Blocked:
+				line += "; " + kind + " never runs (" + jrule + ")"
+			case permissions.Allowed:
+				line += "; " + kind + " allowed (" + jrule + ")"
+			case permissions.Denied:
+				line += "; " + kind + " asks always (" + jrule + ")"
+			default:
+				line += "; " + kind + " asks"
+			}
+		}
 		lines = append(lines, line)
 	}
 	return strings.Join(lines, "\n")

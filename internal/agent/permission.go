@@ -56,10 +56,20 @@ func (a *Agent) approvalFor(ctx context.Context, call llm.ToolCall, hooks Hooks)
 		if verdict, rule := policy.CheckCommand(subject); verdict == permissions.Blocked {
 			return approval{blocked: fmt.Sprintf(blockedResult, rule, subject.Text)}
 		}
+		for _, junction := range subject.Junctions() {
+			if verdict, rule := policy.CheckJunction(junction); verdict == permissions.Blocked {
+				return approval{blocked: fmt.Sprintf(blockedResult, rule, junction.Text)}
+			}
+		}
 	}
 	for _, subject := range subjects {
 		if verdict, rule := policy.CheckCommand(subject); verdict == permissions.Denied {
 			return approval{ask: true, warning: "deny rule: " + rule, ruled: ruled}
+		}
+		for _, junction := range subject.Junctions() {
+			if verdict, rule := policy.CheckJunction(junction); verdict == permissions.Denied {
+				return approval{ask: true, warning: "deny rule: " + rule, ruled: ruled}
+			}
 		}
 	}
 	if peer, isPeer := a.peerApproval(ctx, call, hooks); isPeer {
@@ -83,6 +93,13 @@ func (a *Agent) approvalFor(ctx context.Context, call llm.ToolCall, hooks Hooks)
 	for _, subject := range subjects {
 		if verdict, _ := policy.CheckCommand(subject); verdict != permissions.Allowed || subject.HeldBack() {
 			unknown = append(unknown, subject.Text)
+			continue
+		}
+		for _, junction := range subject.Junctions() {
+			if verdict, _ := policy.CheckJunction(junction); verdict != permissions.Allowed {
+				unknown = append(unknown, junction.Text)
+				break
+			}
 		}
 	}
 	if len(unknown) == 0 {

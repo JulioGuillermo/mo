@@ -350,7 +350,7 @@ func (m *model) allowByRules(policy *permissions.Policy) {
 		}
 		covered := true
 		for _, command := range request.Commands {
-			if verdict, _ := policy.CheckCommand(shellCommand(command)); verdict != permissions.Allowed {
+			if verdict, _ := policy.CheckText(shellCommand(command)); verdict != permissions.Allowed {
 				covered = false
 			}
 		}
@@ -655,7 +655,7 @@ func (m model) scrollCommand(item *dialogItem, pressed string) {
 
 // commandParts lists the simple commands of a bash call and what the
 // rules say of each: allowed and by which rule, denied, not covered yet,
-// or writing a file.
+// writing a file, and what the pipe feeding it and its redirections say.
 func (m model) commandParts(request agent.ApprovalRequest, body lipgloss.Style, colors dialogColors, width int) []string {
 	if !tools.IsShell(request.Call.Name) {
 		return nil
@@ -664,7 +664,9 @@ func (m model) commandParts(request agent.ApprovalRequest, body lipgloss.Style, 
 	if err != nil {
 		return []string{"", body.Foreground(warning()).Render("could not split it into parts: " + oneLine(err.Error(), width-30))}
 	}
-	if len(parts) < 2 && !slices.ContainsFunc(parts, permissions.Command.HeldBack) {
+	if len(parts) < 2 && !slices.ContainsFunc(parts, func(part permissions.Command) bool {
+		return part.HeldBack() || len(part.Junctions()) > 0
+	}) {
 		return nil
 	}
 	policy := m.session.Agent.Permissions
@@ -680,8 +682,19 @@ func (m model) commandParts(request agent.ApprovalRequest, body lipgloss.Style, 
 			case permissions.Excepted:
 				note = "exception: " + rule
 			}
+			for _, junction := range part.Junctions() {
+				kind := "write"
+				if junction.Pipe {
+					kind = "pipe"
+				}
+				if verdict, rule := policy.CheckJunction(junction); verdict == permissions.Allowed {
+					note += " · " + kind + " allowed: " + rule
+				} else {
+					note += " · no rule allows the " + kind
+				}
+			}
 		}
-		if part.Writes {
+		if part.Writes || part.Redir != "" {
 			mark, note = "✎", note+" · writes a file"
 		}
 		if part.Hidden {

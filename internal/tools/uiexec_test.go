@@ -12,6 +12,7 @@ package tools
 // | EXEC-08 | Error    | Removing the interface cancels the exec ask waiting on it             | P0       |
 // | EXEC-09 | Error    | A blocked rule keeps the command from running, without asking         | P0       |
 // | EXEC-10 | Error    | A command that writes a file asks even where a rule matches           | P0       |
+// | EXEC-11 | Happy    | A pipe and a write their own rules cover run without asking           | P1       |
 
 import (
 	"os"
@@ -249,7 +250,7 @@ func TestUIExecPermission(t *testing.T) {
 		uis.mu.Unlock()
 		answered := execPause(t, uis, ui, "echo hi > out.txt")
 		ask := uis.FsPending()[0]
-		if !slices.Equal(ask.Parts, []string{"echo hi"}) {
+		if !slices.Equal(ask.Parts, []string{"echo hi > out.txt"}) {
 			t.Errorf("pending ask parts = %q", ask.Parts)
 		}
 		if !uis.FsAnswer(ask.ID, true, "echo hi") {
@@ -262,6 +263,22 @@ func TestUIExecPermission(t *testing.T) {
 			}
 		case <-time.After(3 * time.Second):
 			t.Fatal("execPermission did not answer after the reply")
+		}
+	})
+
+	t.Run("EXEC-11 a pipe and a write their own rules cover run without asking", func(t *testing.T) {
+		uis, ui := permUI(t)
+		uis.mu.Lock()
+		ui.ExecRules = []string{"ls *", "head *", "echo *", "* > out.txt"}
+		uis.mu.Unlock()
+		if err := execOnce(t, uis, ui, "ls | head"); err != nil {
+			t.Errorf("execPermission = %v, want the safe reader to need no rule", err)
+		}
+		if err := execOnce(t, uis, ui, "echo hi > out.txt"); err != nil {
+			t.Errorf("execPermission = %v, want the write rule to cover it", err)
+		}
+		if asks := uis.FsPending(); len(asks) != 0 {
+			t.Errorf("asks = %+v", asks)
 		}
 	})
 }

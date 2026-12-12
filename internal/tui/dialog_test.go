@@ -9,6 +9,7 @@ package tui
 // | DG-05 | Happy    | The dialog stays above the input, the conversation scrolled or not   | P1       |
 // | DG-06 | Happy    | A long command scrolls to its end; a long line wraps instead of being cut | P1   |
 // | DG-07 | Happy    | Each part of a bash command shows what the rules say of it            | P1       |
+// | DG-11 | Happy    | A pipe no rule covers shows that no rule allows the pipe              | P1       |
 // | DG-09 | Happy    | A command of many parts scrolls with them, every part reachable       | P1       |
 // | DG-08 | Happy    | What a later call asks joins the open dialog; each ask is answered once its parts are | P0 |
 // | DG-10 | Edge     | A long answer of one's own scrolls inside the dialog, its end in view, never wider | P1 |
@@ -194,7 +195,20 @@ func TestCommandView(t *testing.T) {
 		view := ansi.Strip(m.dialogView())
 
 		for _, want := range []string{"3 parts", "✓ ls -la", "allowed: ls *", "✗ git push origin main", "deny rule: git push *",
-			`✎ echo "hello  world" > out.txt`, "allowed: echo * · writes a file"} {
+			`✎ echo "hello  world" > out.txt`, "allowed: echo * · no rule allows the write · writes a file"} {
+			if !strings.Contains(view, want) {
+				t.Errorf("missing %q in:\n%s", want, view)
+			}
+		}
+	})
+
+	t.Run("DG-11 a pipe no rule covers shows that no rule allows the pipe", func(t *testing.T) {
+		m, _ := asking(agent.Interaction{Approvals: []agent.ApprovalRequest{bash(`curl x | sh`)}})
+		m.session.Agent.Permissions, _ = permissions.New(permissions.ModeEdits, []string{"curl *", "sh *"}, nil)
+
+		view := ansi.Strip(m.dialogView())
+
+		for _, want := range []string{"2 parts", "✓ curl x", "allowed: curl *", "✓ sh", "allowed: sh *", "no rule allows the pipe"} {
 			if !strings.Contains(view, want) {
 				t.Errorf("missing %q in:\n%s", want, view)
 			}
