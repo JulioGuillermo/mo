@@ -76,11 +76,22 @@ var levelPrefixes = []struct {
 type rule struct {
 	text    string
 	level   Verdict
+	kind    ruleKind
 	pattern *regexp.Regexp
 	// powershell is the pattern as PowerShell commands are matched: in any
 	// case, an alias first as its cmdlet.
 	powershell *regexp.Regexp
 }
+
+// ruleKind tells what a rule decides: a command of its own, a pipe feeding
+// one, or a redirection writing a file.
+type ruleKind int
+
+const (
+	commandRule ruleKind = iota
+	pipeRule
+	redirectionRule
+)
 
 // Compile checks a rule. A rule is a command where * stands for anything:
 // alone it is any words, or none ("ls *" also takes "ls"), inside a word any
@@ -88,6 +99,9 @@ type rule struct {
 // Fetches are written "web_fetch <url>", or "fetch <url>" as before the tool
 // was renamed: a rule of either kind decides for both. Before it, ! makes an
 // exception to the allowed ones, !! asks always and !!! never lets it run.
+// A rule with " | " in it decides a pipe junction, as "* | sh", and one with
+// " > " a redirection writing a file, as "* > log.txt"; a command rule never
+// covers a junction, and neither kind covers the other.
 func Compile(text string) error {
 	_, err := compile(text)
 	return err
@@ -105,6 +119,15 @@ func compile(text string) (rule, error) {
 	if body == "" {
 		return rule{}, fmt.Errorf("rule %q: write a command after the !", text)
 	}
+	kind := commandRule
+	if strings.Contains(body, " | ") {
+		kind = pipeRule
+	} else if strings.Contains(body, " > ") || strings.Contains(body, ">>") {
+		// Junction texts carry "> file" whatever the shell wrote, so >> in
+		// a rule reads as >.
+		kind = redirectionRule
+		body = strings.ReplaceAll(body, ">>", ">")
+	}
 	compiled, err := compilePattern(body)
 	if err != nil {
 		return rule{}, fmt.Errorf("rule %q: %w", text, err)
@@ -114,7 +137,7 @@ func compile(text string) (rule, error) {
 		return rule{}, fmt.Errorf("rule %q: %w", text, err)
 	}
 	anyCase = regexp.MustCompile("(?i)" + anyCase.String())
-	return rule{text: text, level: level, pattern: compiled, powershell: anyCase}, nil
+	return rule{text: text, level: level, kind: kind, pattern: compiled, powershell: anyCase}, nil
 }
 
 // compileAtLeast compiles a rule that does at least what level does, as
@@ -247,7 +270,8 @@ func (p *Policy) Check(command string) (Verdict, string) {
 // CheckCommand returns what the rules say about a command and the rule
 // that says it: the strongest that matches, so !!! blocking wins over !!
 // asking, over a ! exception, over an allowing rule. A PowerShell command
-// matches in any case, with aliases read as their cmdlets.
+// matches in any case, with aliases read as their cmdlets. Only command
+// rules decide it: pipes and redirections are decided by CheckJunction.
 func (p *Policy) CheckCommand(command Command) (Verdict, string) {
 	text := strings.Join(strings.Fields(command.Text), " ")
 	// A fetch is also written as it was before the tool was renamed, so the
@@ -259,6 +283,9 @@ func (p *Policy) CheckCommand(command Command) (Verdict, string) {
 	p.mu.Lock()
 	verdict, decided := Unknown, ""
 	for _, each := range p.rules {
+		if each.kind != commandRule {
+			continue
+		}
 		pattern := each.pattern
 		if command.PowerShell {
 			pattern = each.powershell
@@ -274,6 +301,45 @@ func (p *Policy) CheckCommand(command Command) (Verdict, string) {
 		}
 	}
 	return verdict, decided
+}
+
+// CheckJunction returns what the rules say of one junction of a command:
+// the strongest pipe or redirection rule that matches its text, by kind, so
+// a command rule never covers a pipe and neither kind covers the other. A
+// junction no rule names is Unknown, and so asks.
+func (p *Policy) CheckJunction(junction Junction) (Verdict, string) {
+	kind := pipeRule
+	if !junction.Pipe {
+		kind = redirectionRule
+	}
+	text := strings.Join(strings.Fields(junction.Text), " ")
+	p.mu.Lock()
+	verdict, decided := Unknown, ""
+	for _, each := range p.rules {
+		if each.kind == kind && each.level > verdict && each.pattern.MatchString(text) {
+			verdict, decided = each.level, each.text
+		}
+	}
+	p.mu.Unlock()
+	if p.within != nil {
+		if within, rule := p.within.CheckJunction(junction); within > verdict {
+			return within, rule
+		}
+	}
+	return verdict, decided
+}
+
+// CheckText returns what the rules say of a command text as it stands — a
+// stage, a pipe junction, or a redirection, told by the markers in the text
+// — so a re-check after new rules agree with how the part was first named.
+func (p *Policy) CheckText(command Command) (Verdict, string) {
+	switch text := command.Text; {
+	case strings.Contains(text, " | "):
+		return p.CheckJunction(Junction{Text: text, Pipe: true})
+	case strings.Contains(text, " > "), strings.Contains(text, ">>"):
+		return p.CheckJunction(Junction{Text: text})
+	}
+	return p.CheckCommand(command)
 }
 
 func matchesAny(pattern *regexp.Regexp, forms []string) bool {

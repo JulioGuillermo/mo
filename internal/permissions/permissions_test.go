@@ -110,8 +110,15 @@ func TestCommands(t *testing.T) {
 	t.Run("PM-06 writing to a file is marked, to /dev/null or 2>&1 is not", func(t *testing.T) {
 		commands, _ := Commands("ls > out.txt; ls 2>/dev/null; go build 2>&1; echo x >> ~/.bashrc")
 
-		if !commands[0].Writes || commands[1].Writes || commands[2].Writes || !commands[3].Writes {
-			t.Errorf("commands = %+v", commands)
+		want := []string{"> out.txt", "", "> ~/.bashrc"}
+		got := []string{commands[0].Redir, commands[1].Redir, commands[2].Redir, commands[3].Redir}
+		if got[0] != want[0] || got[1] != want[1] || got[2] != want[1] || got[3] != want[2] {
+			t.Errorf("commands = %q", got)
+		}
+		for _, command := range commands {
+			if command.Writes {
+				t.Errorf("a bash command is Writes: %+v", command)
+			}
 		}
 	})
 
@@ -130,6 +137,127 @@ func TestCommands(t *testing.T) {
 	t.Run("PM-08 modes go round in order and the stricter of two is kept", func(t *testing.T) {
 		if ModeAll.Next() != ModeAsk || ModeAsk.Next() != ModeEdits || Stricter(ModeAuto, ModeEdits) != ModeEdits || Stricter(ModeAll, "") != ModeAll {
 			t.Error("mode order is wrong")
+		}
+	})
+}
+
+func TestJunctions(t *testing.T) {
+	t.Run("PM-50 every pipe stage carries the text of everything before it", func(t *testing.T) {
+		commands, err := Commands("curl x | jq | tee out.txt")
+
+		want := [][2]string{{"curl x", ""}, {"jq", "curl x"}, {"tee out.txt", "curl x | jq"}}
+		if err != nil || len(commands) != len(want) {
+			t.Fatalf("commands = %+v err = %v", commands, err)
+		}
+		for i, each := range want {
+			if commands[i].Text != each[0] || commands[i].PipeLeft != each[1] {
+				t.Errorf("command %d = %q with left %q, want %q with %q", i, commands[i].Text, commands[i].PipeLeft, each[0], each[1])
+			}
+		}
+	})
+
+	t.Run("PM-51 a pipe asks unless a pipe rule covers it; no command rule covers it", func(t *testing.T) {
+		policy, err := New(ModeAsk, []string{"curl *", "sh *"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commands, _ := Commands("curl x | sh")
+		junctions := commands[1].Junctions()
+		if len(junctions) != 1 || !junctions[0].Pipe || junctions[0].Text != "curl x | sh" {
+			t.Fatalf("junctions = %+v", junctions)
+		}
+		if verdict, _ := policy.CheckCommand(commands[1]); verdict != Allowed {
+			t.Errorf("sh stage = %v, want Allowed", verdict)
+		}
+		if verdict, _ := policy.CheckJunction(junctions[0]); verdict != Unknown {
+			t.Errorf("junction = %v, want Unknown so it asks", verdict)
+		}
+		if err := policy.Allow("* | sh"); err != nil {
+			t.Fatal(err)
+		}
+		if verdict, rule := policy.CheckJunction(junctions[0]); verdict != Allowed || rule != "* | sh" {
+			t.Errorf("junction = %v %q, want Allowed by * | sh", verdict, rule)
+		}
+	})
+
+	t.Run("PM-52 a safe reader at the end of a pipe needs no pipe rule", func(t *testing.T) {
+		commands, _ := Commands("git log | head")
+
+		if len(commands[1].Junctions()) != 0 {
+			t.Errorf("head junctions = %+v, want none", commands[1].Junctions())
+		}
+		if !IsSafeReader(Command{Text: "FOO=1 /usr/bin/head"}) {
+			t.Error("head with an assignment before it is not a safe reader")
+		}
+		if IsSafeReader(Command{Text: "tee out.txt"}) {
+			t.Error("tee is a safe reader")
+		}
+	})
+
+	t.Run("PM-53 writing redirections are junctions that redirection rules can let through", func(t *testing.T) {
+		policy, err := New(ModeAsk, []string{"ls *", "tee *"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		commands, _ := Commands("ls | tee out.txt")
+		junctions := commands[1].Junctions()
+		if len(junctions) != 1 || junctions[0].Text != "ls | tee out.txt" {
+			t.Fatalf("junctions = %+v", junctions)
+		}
+		if verdict, _ := policy.CheckJunction(junctions[0]); verdict != Unknown {
+			t.Errorf("tee junction = %v, want Unknown so it asks", verdict)
+		}
+		if err := policy.Allow("* | tee *"); err != nil {
+			t.Fatal(err)
+		}
+		if verdict, _ := policy.CheckJunction(junctions[0]); verdict != Allowed {
+			t.Errorf("tee junction = %v, want Allowed", verdict)
+		}
+
+		redirs, _ := Commands("ls > out.txt; echo x >> out.txt")
+		if redirs[0].Redir != "> out.txt" || redirs[1].Redir != "> out.txt" {
+			t.Errorf("redirs = %q %q", redirs[0].Redir, redirs[1].Redir)
+		}
+		writeJunctions := redirs[0].Junctions()
+		if len(writeJunctions) != 1 || writeJunctions[0].Text != "ls > out.txt" || writeJunctions[0].Pipe {
+			t.Fatalf("write junctions = %+v", writeJunctions)
+		}
+		if verdict, _ := policy.CheckJunction(writeJunctions[0]); verdict != Unknown {
+			t.Errorf("write junction = %v, want Unknown", verdict)
+		}
+		if err := policy.Allow("* > out.txt"); err != nil {
+			t.Fatal(err)
+		}
+		if verdict, _ := policy.CheckJunction(writeJunctions[0]); verdict != Allowed {
+			t.Errorf("write junction = %v, want Allowed", verdict)
+		}
+	})
+
+	t.Run("PM-54 input redirections join the command text, so rules can name them", func(t *testing.T) {
+		policy, err := New(ModeAsk, []string{"sh *"}, []string{"!!!sh < /etc/shadow"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		commands, _ := Commands("sh < script.sh; sh < /etc/shadow")
+
+		if commands[0].Text != "sh < script.sh" {
+			t.Fatalf("text = %q", commands[0].Text)
+		}
+		if verdict, _ := policy.CheckCommand(commands[0]); verdict != Allowed {
+			t.Errorf("sh < script.sh = %v, want Allowed", verdict)
+		}
+		if verdict, _ := policy.CheckCommand(commands[1]); verdict != Blocked {
+			t.Errorf("sh < /etc/shadow = %v, want Blocked", verdict)
+		}
+		narrow, err := New(ModeAsk, []string{"sh < *"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if verdict, rule := narrow.CheckCommand(commands[0]); verdict != Allowed || rule != "sh < *" {
+			t.Errorf("sh < script.sh = %v %q, want Allowed by sh < *", verdict, rule)
+		}
+		if verdict, _ := narrow.CheckCommand(Command{Text: "sh"}); verdict != Unknown {
+			t.Errorf("sh alone = %v, want Unknown: sh < * names the redirection", verdict)
 		}
 	})
 }

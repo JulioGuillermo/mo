@@ -15,8 +15,10 @@ type Command struct {
 	// Source is the command as written in the script, quotes and
 	// redirections kept, to show.
 	Source string
-	// Writes is set when the command sends its output to a file: such a
-	// command is never let through by a rule alone.
+	// Writes is set when the command sends its output to a file and no
+	// rule may let it through: a PowerShell command or a killed job. A bash
+	// command carries its writing redirections in Redir, where redirection
+	// rules decide them.
 	Writes bool
 	// Hidden is set when it runs code mo cannot read, as a string given to
 	// Invoke-Expression or a .NET method: no rule lets it through either.
@@ -24,6 +26,58 @@ type Command struct {
 	// PowerShell matches the rules as PowerShell reads commands: in any
 	// case, an alias as its cmdlet.
 	PowerShell bool
+	// PipeLeft is the text of every pipeline stage before this command,
+	// joined with " | "; empty when the command is first or alone.
+	PipeLeft string
+	// Redir is the command's file-writing redirections, normalized to
+	// "> file" with >> counting as >; empty when none. Several join with a
+	// space.
+	Redir string
+}
+
+// Junction is a context of a command that rules decide separately from its
+// own text: a pipe feeding it, or a redirection writing a file.
+type Junction struct {
+	// Text is the junction as rules see it, everything before the | or the
+	// > included: "curl x | sh", or "ls > out.txt".
+	Text string
+	// Pipe tells a pipe junction from a redirection one, so each kind of
+	// rule matches only its own.
+	Pipe bool
+}
+
+// Junctions lists the contexts a command adds beyond its own text: the pipe
+// feeding it, unless it only reads and shows, and its writing redirections.
+// PowerShell commands and killed jobs have none.
+func (c Command) Junctions() []Junction {
+	var junctions []Junction
+	if c.PipeLeft != "" && !IsSafeReader(c) {
+		junctions = append(junctions, Junction{Text: c.PipeLeft + " | " + c.Text, Pipe: true})
+	}
+	if c.Redir != "" {
+		text := c.Text
+		if c.PipeLeft != "" {
+			text = c.PipeLeft + " | " + text
+		}
+		junctions = append(junctions, Junction{Text: text + " " + c.Redir})
+	}
+	return junctions
+}
+
+// safeReaders only read and show, so a pipe into one of them needs no rule
+// of its own. Not awk or sed: they write files.
+var safeReaders = map[string]bool{"cut": true, "diff": true, "grep": true, "head": true, "sort": true, "tail": true, "uniq": true, "wc": true}
+
+// IsSafeReader tells whether a command only reads and shows: its first word
+// is a safe reader, an assignment before it not counting.
+func IsSafeReader(command Command) bool {
+	for _, word := range strings.Fields(command.Text) {
+		if strings.Contains(word, "=") {
+			continue
+		}
+		return safeReaders[path.Base(word)]
+	}
+	return false
 }
 
 // CommandsIn splits a script of PowerShell, or else of bash.
@@ -47,15 +101,14 @@ func Commands(script string) ([]Command, error) {
 	if err != nil {
 		return nil, err
 	}
+	left := pipeContext(file)
 	var commands []Command
 	syntax.Walk(file, func(node syntax.Node) bool {
 		statement, ok := node.(*syntax.Stmt)
 		if !ok {
 			return true
 		}
-		var words []string
-		switch command := statement.Cmd.(type) {
-		case *syntax.CallExpr:
+		if command, ok := statement.Cmd.(*syntax.CallExpr); ok {
 			// bash -c 'script' runs that script: its commands are the
 			// parts, when it is written out, so nothing changes it.
 			if inner, ok := shellScript(command); ok && len(command.Assigns) == 0 && !writesFile(statement.Redirs) {
@@ -65,18 +118,8 @@ func Commands(script string) ([]Command, error) {
 					return true
 				}
 			}
-			for _, assign := range command.Assigns {
-				words = append(words, assignText(assign))
-			}
-			for _, word := range command.Args {
-				words = append(words, wordText(word))
-			}
-		case *syntax.DeclClause:
-			words = append(words, command.Variant.Value)
-			for _, assign := range command.Args {
-				words = append(words, assignText(assign))
-			}
 		}
+		words := stageWords(statement)
 		if len(words) > 0 {
 			written := strings.Join(words, " ")
 			// As written, unless it is long and holds commands of its own:
@@ -86,11 +129,83 @@ func Commands(script string) ([]Command, error) {
 					written = as
 				}
 			}
-			commands = append(commands, Command{Text: strings.Join(words, " "), Source: written, Writes: writesFile(statement.Redirs)})
+			commands = append(commands, Command{
+				Text:     strings.Join(words, " "),
+				Source:   written,
+				PipeLeft: left[statement],
+				Redir:    writeRedirs(statement.Redirs),
+			})
 		}
 		return true
 	})
 	return commands, nil
+}
+
+// stageWords is a statement's words as the rules read them: its assignments
+// and arguments, and its input redirections as < file, since what feeds a
+// command is part of what it runs with.
+func stageWords(statement *syntax.Stmt) []string {
+	var words []string
+	switch command := statement.Cmd.(type) {
+	case *syntax.CallExpr:
+		for _, assign := range command.Assigns {
+			words = append(words, assignText(assign))
+		}
+		for _, word := range command.Args {
+			words = append(words, wordText(word))
+		}
+	case *syntax.DeclClause:
+		words = append(words, command.Variant.Value)
+		for _, assign := range command.Args {
+			words = append(words, assignText(assign))
+		}
+	}
+	for _, redirect := range statement.Redirs {
+		if redirect.Op == syntax.RdrIn {
+			words = append(words, "< "+wordText(redirect.Word))
+		}
+	}
+	return words
+}
+
+// pipeContext maps every stage of a pipeline to the text of all the stages
+// before it, joined with " | ": the left pipeline as one junction text.
+func pipeContext(file *syntax.File) map[*syntax.Stmt]string {
+	left := map[*syntax.Stmt]string{}
+	var text func(s *syntax.Stmt) string
+	text = func(s *syntax.Stmt) string {
+		if binary, ok := s.Cmd.(*syntax.BinaryCmd); ok && isPipe(binary.Op) {
+			return text(binary.X) + " | " + text(binary.Y)
+		}
+		return strings.Join(stageWords(s), " ")
+	}
+	syntax.Walk(file, func(node syntax.Node) bool {
+		if binary, ok := node.(*syntax.BinaryCmd); ok && isPipe(binary.Op) {
+			left[binary.Y] = text(binary.X)
+		}
+		return true
+	})
+	return left
+}
+
+func isPipe(op syntax.BinCmdOperator) bool {
+	return op == syntax.Pipe || op == syntax.PipeAll
+}
+
+// writeRedirs is the statement's file-writing redirections, normalized to
+// "> file" with >> counting as >, and none for /dev/null; several join with
+// a space.
+func writeRedirs(redirects []*syntax.Redirect) string {
+	var written []string
+	for _, redirect := range redirects {
+		switch redirect.Op {
+		case syntax.RdrOut, syntax.AppOut, syntax.RdrAll, syntax.AppAll, syntax.RdrInOut, syntax.ClbOut:
+			if target := wordText(redirect.Word); target != "/dev/null" {
+				written = append(written, "> "+target)
+			}
+		}
+	}
+	return strings.Join(written, " ")
 }
 
 // writesFile tells whether a redirection sends output to a file other than
