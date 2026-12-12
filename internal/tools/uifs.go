@@ -65,9 +65,10 @@ func fsFailed(state *lua.LState, err error) int {
 	return 2
 }
 
-// askPermission tells whether the script may kind (fsPermEdit or
-// fsPermRemove) path, asking the user when no decision is kept; a fs with
-// no one to ask cannot write. Its error says why the operation may not go.
+// askPermission tells whether the script may kind (fsPermRead, fsPermEdit
+// or fsPermRemove) path, asking the user when no decision is kept; a fs
+// with no one to ask cannot write, nor read outside the working
+// directory. Its error says why the operation may not go.
 func (f uiFS) askPermission(kind, path string) error {
 	if f.permFn == nil {
 		return fmt.Errorf("%s: permissions are not available here", path)
@@ -75,9 +76,26 @@ func (f uiFS) askPermission(kind, path string) error {
 	return f.permFn(kind, path)
 }
 
+// askRead tells whether the script may read or look at path: inside the
+// working directory it is free, outside the user is asked, as for a
+// write. Symlinks count where they point, and the ask names the path
+// they resolve to, so a link inside the working directory to a file
+// outside asks of the file itself.
+func (f uiFS) askRead(path string) error {
+	physical := physicalPath(path)
+	if isInside(physical, physicalPath(f.workDir)) {
+		return nil
+	}
+	return f.askPermission(fsPermRead, physical)
+}
+
 // list gives the entries of a folder, sorted, each {name, is_dir, size}.
 func (f uiFS) list(state *lua.LState) int {
-	entries, err := os.ReadDir(f.resolve(state.CheckString(1)))
+	path := f.resolve(state.CheckString(1))
+	if err := f.askRead(path); err != nil {
+		return fsFailed(state, err)
+	}
+	entries, err := os.ReadDir(path)
 	if err != nil {
 		return fsFailed(state, err)
 	}
@@ -97,7 +115,11 @@ func (f uiFS) list(state *lua.LState) int {
 
 // stat gives {size, is_dir, mode, mtime} of a path, mtime in Unix seconds.
 func (f uiFS) stat(state *lua.LState) int {
-	info, err := os.Stat(f.resolve(state.CheckString(1)))
+	path := f.resolve(state.CheckString(1))
+	if err := f.askRead(path); err != nil {
+		return fsFailed(state, err)
+	}
+	info, err := os.Stat(path)
 	if err != nil {
 		return fsFailed(state, err)
 	}
@@ -112,7 +134,11 @@ func (f uiFS) stat(state *lua.LState) int {
 
 // glob lists the paths a pattern matches, sorted.
 func (f uiFS) glob(state *lua.LState) int {
-	matches, err := filepath.Glob(f.resolve(state.CheckString(1)))
+	pattern := f.resolve(state.CheckString(1))
+	if err := f.askRead(pattern); err != nil {
+		return fsFailed(state, err)
+	}
+	matches, err := filepath.Glob(pattern)
 	if err != nil {
 		return fsFailed(state, err)
 	}
@@ -136,6 +162,9 @@ func (f uiFS) watch(state *lua.LState) int {
 	if f.watchFn == nil {
 		return fsFailed(state, fmt.Errorf("%s: watching is not available here", path))
 	}
+	if err := f.askRead(path); err != nil {
+		return fsFailed(state, err)
+	}
 	if err := f.watchFn(path, handler); err != nil {
 		return fsFailed(state, err)
 	}
@@ -156,6 +185,9 @@ func (f uiFS) read(state *lua.LState) int {
 	}
 	if length <= 0 || length > uiFSReadMax {
 		return fsFailed(state, fmt.Errorf("%s: length is between 1 and %d bytes", path, uiFSReadMax))
+	}
+	if err := f.askRead(path); err != nil {
+		return fsFailed(state, err)
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -214,11 +246,15 @@ func (f uiFS) mkdir(state *lua.LState) int {
 }
 
 // copy puts a file's content at another path, making it or overwriting
-// it; it asks edit permission for the destination, the source is only
-// read.
+// it; it asks edit permission for the destination and read of the source
+// when that is outside the working directory, whose content would
+// otherwise land inside, free to read.
 func (f uiFS) copy(state *lua.LState) int {
 	from := f.resolve(state.CheckString(1))
 	to := f.resolve(state.CheckString(2))
+	if err := f.askRead(from); err != nil {
+		return fsFailed(state, err)
+	}
 	if err := f.askPermission(fsPermEdit, to); err != nil {
 		return fsFailed(state, err)
 	}

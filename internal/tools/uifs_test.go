@@ -20,6 +20,12 @@ package tools
 // | FS-16 | Error    | fs.remove deletes a file and refuses a full folder or a missing path   | P0       |
 // | FS-17 | Error    | the writing operations say so when there is no one to ask              | P1       |
 // | FS-18 | Happy    | a script's write goes through the manager's permission                 | P0       |
+// | FS-19 | Happy    | Reads outside the working directory ask read of the resolved path       | P0       |
+// | FS-20 | Happy    | Reads inside the working directory ask nothing                          | P0       |
+// | FS-21 | Security | A symlink inside the working directory pointing outside asks of its target | P0    |
+// | FS-22 | Happy    | fs.watch outside the working directory asks read                        | P1       |
+// | FS-23 | Error    | A read outside says so when there is no one to ask                      | P1       |
+// | FS-24 | Security | fs.copy asks read of the source when it is outside, no content lands inside | P0    |
 
 import (
 	"context"
@@ -65,8 +71,8 @@ func fsCall(t *testing.T, state *lua.LState, expr string) []any {
 	return answers
 }
 
-// fsPermState opens a sandbox whose fs can write, asking answer for each
-// permission and recording each ask as "kind path", in order.
+// fsPermState opens a sandbox whose fs can write and watch, asking answer
+// for each permission and recording each ask as "kind path", in order.
 func fsPermState(t *testing.T, workDir string, answer func(kind, path string) error) (*lua.LState, *[]string) {
 	t.Helper()
 	state := lua.NewState(lua.Options{SkipOpenLibs: true})
@@ -76,7 +82,7 @@ func fsPermState(t *testing.T, workDir string, answer func(kind, path string) er
 		asks = append(asks, kind+" "+path)
 		return answer(kind, path)
 	}
-	state.SetGlobal("fs", uiFS{workDir: workDir, permFn: perm}.table(state))
+	state.SetGlobal("fs", uiFS{workDir: workDir, watchFn: func(path, handler string) error { return nil }, permFn: perm}.table(state))
 	t.Cleanup(func() { state.Close() })
 	return state, &asks
 }
@@ -488,6 +494,118 @@ end`
 		data, err := os.ReadFile(filepath.Join(dir, "note.txt"))
 		if err != nil || string(data) != "hola" {
 			t.Errorf("note.txt = %q, %v", data, err)
+		}
+	})
+
+	t.Run("FS-19 reads outside the working directory ask read of the resolved path", func(t *testing.T) {
+		outside := t.TempDir()
+		os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("hola"), 0o644)
+		state, asks := fsPermState(t, t.TempDir(), fsAllow)
+
+		if answers := fsCall(t, state, fmt.Sprintf(`fs.read(%q)`, filepath.Join(outside, "secret.txt"))); len(answers) != 1 || answers[0] != "hola" {
+			t.Fatalf("fs.read = %+v", answers)
+		}
+		if answers := fsCall(t, state, fmt.Sprintf(`fs.list(%q)`, outside)); len(answers) != 1 {
+			t.Fatalf("fs.list = %+v", answers)
+		}
+		if answers := fsCall(t, state, fmt.Sprintf(`fs.glob(%q)`, filepath.Join(outside, "*.txt"))); len(answers) != 1 {
+			t.Fatalf("fs.glob = %+v", answers)
+		}
+		if answers := fsCall(t, state, fmt.Sprintf(`fs.stat(%q)`, filepath.Join(outside, "secret.txt"))); len(answers) != 1 {
+			t.Fatalf("fs.stat = %+v", answers)
+		}
+		want := []string{
+			"read " + filepath.Join(outside, "secret.txt"),
+			"read " + outside,
+			"read " + filepath.Join(outside, "*.txt"),
+			"read " + filepath.Join(outside, "secret.txt"),
+		}
+		if !reflect.DeepEqual(*asks, want) {
+			t.Errorf("asks = %v, want %v", *asks, want)
+		}
+	})
+
+	t.Run("FS-20 reads inside the working directory ask nothing", func(t *testing.T) {
+		dir := t.TempDir()
+		os.WriteFile(filepath.Join(dir, "note.txt"), []byte("hola"), 0o644)
+		state, asks := fsPermState(t, dir, fsDeny)
+
+		if answers := fsCall(t, state, `fs.read("note.txt")`); len(answers) != 1 || answers[0] != "hola" {
+			t.Fatalf("fs.read = %+v", answers)
+		}
+		if answers := fsCall(t, state, `fs.list(".")`); len(answers) != 1 {
+			t.Fatalf("fs.list = %+v", answers)
+		}
+		if answers := fsCall(t, state, `fs.glob("*.txt")`); len(answers) != 1 {
+			t.Fatalf("fs.glob = %+v", answers)
+		}
+		if answers := fsCall(t, state, `fs.stat("note.txt")`); len(answers) != 1 {
+			t.Fatalf("fs.stat = %+v", answers)
+		}
+		if len(*asks) != 0 {
+			t.Errorf("asks = %v, want none", *asks)
+		}
+	})
+
+	t.Run("FS-21 a symlink inside the working directory pointing outside asks of its target", func(t *testing.T) {
+		outside := t.TempDir()
+		os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("hola"), 0o644)
+		dir := t.TempDir()
+		os.Symlink(filepath.Join(outside, "secret.txt"), filepath.Join(dir, "link.txt"))
+		state, asks := fsPermState(t, dir, fsDeny)
+
+		answers := fsCall(t, state, `fs.read("link.txt")`)
+		if len(answers) != 2 || answers[0] != nil || !strings.Contains(answers[1].(string), "denied") {
+			t.Fatalf("fs.read through the symlink = %+v", answers)
+		}
+		want := []string{"read " + filepath.Join(outside, "secret.txt")}
+		if !reflect.DeepEqual(*asks, want) {
+			t.Errorf("asks = %v, want %v", *asks, want)
+		}
+	})
+
+	t.Run("FS-22 fs.watch outside the working directory asks read", func(t *testing.T) {
+		outside := t.TempDir()
+		os.WriteFile(filepath.Join(outside, "log.txt"), []byte("a"), 0o644)
+		state, asks := fsPermState(t, t.TempDir(), fsDeny)
+
+		answers := fsCall(t, state, fmt.Sprintf(`fs.watch(%q, "f")`, filepath.Join(outside, "log.txt")))
+		if len(answers) != 2 || answers[0] != nil || !strings.Contains(answers[1].(string), "denied") {
+			t.Fatalf("fs.watch = %+v", answers)
+		}
+		want := []string{"read " + filepath.Join(outside, "log.txt")}
+		if !reflect.DeepEqual(*asks, want) {
+			t.Errorf("asks = %v, want %v", *asks, want)
+		}
+	})
+
+	t.Run("FS-23 a read outside says so when there is no one to ask", func(t *testing.T) {
+		outside := t.TempDir()
+		os.WriteFile(filepath.Join(outside, "f.txt"), nil, 0o644)
+		state := fsState(t, t.TempDir())
+
+		answers := fsCall(t, state, fmt.Sprintf(`fs.read(%q)`, filepath.Join(outside, "f.txt")))
+		if len(answers) != 2 || answers[0] != nil || !strings.Contains(answers[1].(string), "not available") {
+			t.Errorf("fs.read = %+v", answers)
+		}
+	})
+
+	t.Run("FS-24 fs.copy asks read of the source when it is outside the working directory", func(t *testing.T) {
+		outside := t.TempDir()
+		os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("hola"), 0o644)
+		dir := t.TempDir()
+		state, asks := fsPermState(t, dir, fsDeny)
+
+		answers := fsCall(t, state, fmt.Sprintf(`fs.copy(%q, "copied.txt")`, filepath.Join(outside, "secret.txt")))
+		if len(answers) != 2 || answers[0] != nil || !strings.Contains(answers[1].(string), "denied") {
+			t.Fatalf("fs.copy = %+v", answers)
+		}
+		want := []string{"read " + filepath.Join(outside, "secret.txt")}
+		if !reflect.DeepEqual(*asks, want) {
+			t.Errorf("asks = %v, want %v", *asks, want)
+		}
+		if _, err := os.Stat(filepath.Join(dir, "copied.txt")); !os.IsNotExist(err) {
+			t.Errorf("copied.txt exists despite the denial: %v", err)
 		}
 	})
 }
