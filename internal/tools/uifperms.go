@@ -13,9 +13,11 @@ import (
 	"slices"
 )
 
-// The two kinds of permission a script can ask for: edit lets a file or
-// folder be created and changed, remove lets it be deleted or moved away.
+// The kinds of permission a script can ask for: read lets a path outside
+// the working directory be read or looked at, edit lets a file or folder
+// be created and changed, remove lets it be deleted or moved away.
 const (
+	fsPermRead   = "read"
 	fsPermEdit   = "edit"
 	fsPermRemove = "remove"
 )
@@ -56,8 +58,8 @@ func fsPermKey(kind, path string) string {
 	return kind + ":" + path
 }
 
-// fsPermission tells whether a script may kind (fsPermEdit or
-// fsPermRemove) path, asking the user when the interface keeps no
+// fsPermission tells whether a script may kind (fsPermRead, fsPermEdit
+// or fsPermRemove) path, asking the user when the interface keeps no
 // decision. The lock is held, as it is for every script that runs; while
 // the answer is awaited the lock is let go, so the user can answer and
 // the rest of the program goes on, and it waits as long as it takes.
