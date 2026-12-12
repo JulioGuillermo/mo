@@ -210,11 +210,11 @@ func (p *OpenAI) geminiWindow(ctx context.Context, model string) int {
 		}
 		return info.InputTokenLimit
 	}
-	// The native API takes the key as key=, not as a bearer.
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address+"?key="+url.QueryEscape(p.APIKey), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address, nil)
 	if err != nil {
 		return 0
 	}
+	req.Header.Set("x-goog-api-key", p.APIKey)
 	resp, err := clientOrDefault(p.Client).Do(req)
 	if err != nil {
 		return 0
