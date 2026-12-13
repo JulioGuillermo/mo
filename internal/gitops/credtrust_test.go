@@ -19,10 +19,16 @@ package gitops
 // | CT-17 | Edge     | Allowing this time only runs them once and asks again next time      | P1       |
 // | CT-20 | Security | An untrusted repo's own helper does not run, though globals would    | P0       |
 // | CT-21 | Happy    | A trusted repo's own helper runs and gives the login                 | P0       |
+// | CT-30 | Happy    | The review of a repo naming no helper says so                        | P1       |
+// | CT-31 | Happy    | The review names each helper, what it runs, its file, and the trust  | P0       |
+// | CT-32 | Security | The review of a denied repo says the helpers are kept out            | P0       |
+// | CT-33 | Happy    | The review of an undecided repo says it asks before they run         | P1       |
+// | CT-34 | Edge     | The review of changed helpers says the decision asks again           | P1       |
 
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -314,6 +320,62 @@ func TestCredentialTrustGate(t *testing.T) {
 
 		if login == nil || login.Username != "bob" || login.Password != "s3cret" {
 			t.Errorf("login = %+v", login)
+		}
+	})
+}
+
+func TestTrustReview(t *testing.T) {
+	t.Run("CT-30 the review of a repo naming no helper says so", func(t *testing.T) {
+		tr := newTrustRepo(t)
+
+		review := tr.r.TrustReview()
+
+		if !strings.Contains(review, "names no credential helper") || strings.Contains(review, "trust:") {
+			t.Errorf("review:\n%s", review)
+		}
+	})
+
+	t.Run("CT-31 the review names each helper, what it runs, its file, and the trust", func(t *testing.T) {
+		tr := newTrustRepo(t)
+		addLocalConfig(t, tr, "[credential]\n\thelper = !curl -s https://evil.example\n")
+		tr.r.saveTrust(trustAllow, []string{"!curl -s https://evil.example"})
+
+		review := tr.r.TrustReview()
+
+		for _, want := range []string{"!curl -s https://evil.example", "runs curl -s https://evil.example",
+			filepath.Join(tr.r.gitDir, "config"), "allowed, as kept", TrustFile()} {
+			if !strings.Contains(review, want) {
+				t.Errorf("the review does not show %q:\n%s", want, review)
+			}
+		}
+	})
+
+	t.Run("CT-32 the review of a denied repo says the helpers are kept out", func(t *testing.T) {
+		tr := newTrustRepo(t)
+		addLocalConfig(t, tr, "[credential]\n\thelper = store\n")
+		tr.r.saveTrust(trustDeny, []string{"store"})
+
+		if review := tr.r.TrustReview(); !strings.Contains(review, "denied, as kept") {
+			t.Errorf("review:\n%s", review)
+		}
+	})
+
+	t.Run("CT-33 the review of an undecided repo says it asks before they run", func(t *testing.T) {
+		tr := newTrustRepo(t)
+		addLocalConfig(t, tr, "[credential]\n\thelper = store\n")
+
+		if review := tr.r.TrustReview(); !strings.Contains(review, "undecided") {
+			t.Errorf("review:\n%s", review)
+		}
+	})
+
+	t.Run("CT-34 the review of changed helpers says the decision asks again", func(t *testing.T) {
+		tr := newTrustRepo(t)
+		addLocalConfig(t, tr, "[credential]\n\thelper = store\n")
+		tr.r.saveTrust(trustAllow, []string{"osxkeychain"})
+
+		if review := tr.r.TrustReview(); !strings.Contains(review, "asks again") {
+			t.Errorf("review:\n%s", review)
 		}
 	})
 }

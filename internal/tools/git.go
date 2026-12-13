@@ -38,6 +38,7 @@ var gitHelp = []helpTopic{
 	{"blame", "path: who last changed each line."},
 	{"branches", "local and remote branches, the current one marked."},
 	{"check", "the files with conflict markers left."},
+	{"config", "the credential helpers the repository's own config names, included files followed: what each would run and where it came from, and the trust kept for them."},
 	{"fetch", "remote: get its branches and tags (origin)."},
 	{"stash_list", "the stashes, 0 the newest."},
 	{"tags", "the tags."},
@@ -67,7 +68,7 @@ func gitTool() Tool {
 		Description: "Git without hooks, its output kept short. repo: the repository folder (mo, ../x, /abs); left out, the working directory. " +
 			`{"action":"repos"} lists the repositories; {"action":"help"} explains each action. For what it lacks, run git with ` + Shown(shellToolName) + ".",
 		Schema: json.RawMessage(`{"type":"object","properties":{
-"action":{"type":"string","enum":["repos","init","status","diff","log","show","blame","branches","check","fetch","stash_list","tags","add","commit","branch","switch","merge","cherry_pick","rebase","continue","abort","pull","push","stash","stash_apply","stash_pop","stash_drop","tag","reset","help"]},
+"action":{"type":"string","enum":["repos","init","status","diff","log","show","blame","branches","check","config","fetch","stash_list","tags","add","commit","branch","switch","merge","cherry_pick","rebase","continue","abort","pull","push","stash","stash_apply","stash_pop","stash_drop","tag","reset","help"]},
 "repo":{"type":"string"},"paths":{"type":"array","items":{"type":"string"}},"path":{"type":"string"},"revision":{"type":"string"},"name":{"type":"string"},"branch":{"type":"string"},"tag":{"type":"string"},"commit":{"type":"string"},"message":{"type":"string"},
 "remote":{"type":"string"},"staged":{"type":"boolean"},"create":{"type":"boolean"},"rebase":{"type":"boolean"},"mode":{"type":"string","enum":["soft","mixed","hard"]},
 "index":{"type":"integer"},"count":{"type":"integer"},"topic":{"type":"string"}},"required":["action"]}`),
@@ -160,6 +161,8 @@ func runGit(_ context.Context, env Env, raw json.RawMessage) (string, error) {
 		return repo.Branches()
 	case "check":
 		return repo.Check()
+	case "config":
+		return repo.TrustReview(), nil
 	case "add":
 		return repo.Add(args.Paths)
 	case "commit":
