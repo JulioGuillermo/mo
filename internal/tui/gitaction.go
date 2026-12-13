@@ -32,6 +32,7 @@ var gitActions = []gitAction{
 	{"log", "[repo] [-n N] [path]", "the commits, the latest first (20)", false},
 	{"blame", "[repo] <path>", "who last changed each line", true},
 	{"check", "[repo]", "what is half done and the files with conflict markers", false},
+	{"config", "[repo]", "the credential helpers the repository's config names and the trust kept for them", false},
 	{"switch", "[repo] [-c] <branch>", "switch to a branch; -c makes it first", true},
 	{"add", "[repo] [paths]", "stage the paths, or every change", false},
 	{"commit", "[repo] <message>", "commit what is staged", true},
@@ -120,7 +121,7 @@ func gitToolArgs(request gitRequest) (map[string]any, error) {
 		return fmt.Errorf("/git has no action %q; /git help lists them", request.action)
 	}
 	switch request.action {
-	case "status", "check", "continue", "abort", "tags", "init":
+	case "status", "check", "config", "continue", "abort", "tags", "init":
 		if len(words) > 0 {
 			return nil, usage()
 		}

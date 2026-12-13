@@ -101,8 +101,14 @@ func needsGit(err error) bool {
 		errors.Is(err, transport.ErrInvalidAuthMethod) || strings.Contains(strings.ToLower(fmt.Sprint(err)), "auth")
 }
 
-// withGit runs the git command instead, when it is installed.
+// withGit runs the git command instead, when it is installed. The git command
+// reads the repository's own credential helpers, includes and all, so it runs
+// only for a repository the user trusts; an untrusted one keeps the error that
+// brought us here, saying the helpers are not trusted.
 func (r *Repo) withGit(cause error, args ...string) (string, error) {
+	if !r.credentialTrust() {
+		return "", fmt.Errorf("%w; the git command was not run: this repository's credential helpers are not trusted, and git would run them. Trust them, set GIT_TOKEN for HTTPS, or load an SSH key in the agent", cause)
+	}
 	if _, err := exec.LookPath("git"); err != nil {
 		return "", fmt.Errorf("%w; set GIT_TOKEN for HTTPS, or load an SSH key in the agent", cause)
 	}
