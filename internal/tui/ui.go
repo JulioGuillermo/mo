@@ -210,6 +210,9 @@ type model struct {
 	// fsAsks is how the file-system permission asks that wait for the user
 	// stand: whether one was put off and whether a retry is coming.
 	fsAsks *fsAskQueue
+	// pendingTrust are the repository trust questions held while the screen
+	// held something else, in the order they came.
+	pendingTrust []trustAskMsg
 	// uiFiring tells an interface's script runs off the screen's loop, and
 	// uiFireQueue the events of interfaces waiting their turn while it does.
 	uiFiring    bool
@@ -364,6 +367,7 @@ func Run(session Session) error {
 	m.paceAnimations()
 	program := tea.NewProgram(m, tea.WithOutput(sixelOutput{File: os.Stdout, screen: m.sixel}))
 	bridge.program = program
+	bridge.setTrustAsker()
 	bridge.paceReply(paceOf(session.Config.Render))
 	m.config.tell(bridge)
 	followPeers(session.Peers, bridge)
@@ -844,6 +848,10 @@ func (m model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case interactionMsg:
 		return m.openDialog(msg)
+	case trustAskMsg:
+		return m.openTrustAsk(msg)
+	case trustAskRetryMsg:
+		return m.trustAskRetried()
 	case tea.FocusMsg:
 		m.focused = true
 		read := m.readRepo()

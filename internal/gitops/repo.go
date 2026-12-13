@@ -44,6 +44,10 @@ type Repo struct {
 	tree   *git.Worktree
 	root   string
 	gitDir string
+	// trustChecked and trustAllow cache this repository's credential trust
+	// answer, so an operation asks the user once.
+	trustChecked bool
+	trustAllow   bool
 }
 
 // Open finds the repository dir is in.

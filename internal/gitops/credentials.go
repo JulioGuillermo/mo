@@ -20,33 +20,66 @@ const helperTimeout = 20 * time.Second
 // helpers are the credential helpers git's config names for a URL, the
 // user's config then the repository's: those of a credential.<url> section
 // that matches it, then the general ones. An empty helper resets the list,
-// as in git.
-func (r *Repo) helpers(remote *url.URL) []string {
+// as in git. The repository's own helpers are left out when allowLocal is
+// false, for a repository the user does not trust: the user's global and
+// system helpers are theirs and still run.
+func (r *Repo) helpers(remote *url.URL, allowLocal bool) []string {
+	var names []string
+	for _, section := range r.credentialSections(allowLocal) {
+		names = append(names, sectionHelpers(section, remote)...)
+	}
+	return activeNames(names)
+}
+
+// credentialSections are the credential sections to read for a repository:
+// the user's, and the repository's own when it is trusted. A config that
+// cannot be read names no helper.
+func (r *Repo) credentialSections(allowLocal bool) []*format.Section {
 	var sections []*format.Section
 	if global, err := config.LoadConfig(config.GlobalScope); err == nil && global.Raw != nil {
 		sections = append(sections, global.Raw.Section("credential"))
 	}
-	if local, err := r.repo.Config(); err == nil && local.Raw != nil {
-		sections = append(sections, local.Raw.Section("credential"))
-	}
-	var names []string
-	for _, section := range sections {
-		for _, sub := range section.Subsections {
-			if prefix, err := url.Parse(sub.Name); err == nil && prefix.Host == remote.Host && strings.HasPrefix(remote.Path, prefix.Path) {
-				names = append(names, sub.OptionAll("helper")...)
-			}
+	if allowLocal {
+		if local, err := r.repo.Config(); err == nil && local.Raw != nil {
+			sections = append(sections, local.Raw.Section("credential"))
 		}
-		names = append(names, section.OptionAll("helper")...)
 	}
-	var helpers []string
+	return sections
+}
+
+// sectionHelpers names the helpers a credential section gives for a remote:
+// those of a credential.<url> subsection matching it, then the general ones,
+// in the order git reads them.
+func sectionHelpers(section *format.Section, remote *url.URL) []string {
+	var names []string
+	for _, sub := range section.Subsections {
+		if matchesURL(sub.Name, remote) {
+			names = append(names, sub.OptionAll("helper")...)
+		}
+	}
+	return append(names, section.OptionAll("helper")...)
+}
+
+// matchesURL tells whether a credential.<url> subsection's name covers a
+// remote: its host is the remote's, and the remote's path begins with the
+// subsection's.
+func matchesURL(name string, remote *url.URL) bool {
+	prefix, err := url.Parse(name)
+	return err == nil && prefix.Host == remote.Host && strings.HasPrefix(remote.Path, prefix.Path)
+}
+
+// activeNames applies git's reset: a helper written empty clears the list up
+// to that point, so only the helpers that would run remain.
+func activeNames(names []string) []string {
+	var active []string
 	for _, name := range names {
 		if strings.TrimSpace(name) == "" {
-			helpers = nil
+			active = nil
 			continue
 		}
-		helpers = append(helpers, name)
+		active = append(active, name)
 	}
-	return helpers
+	return active
 }
 
 // helperAuth asks git's credential helpers for a URL, the way git does, so
@@ -58,7 +91,7 @@ func (r *Repo) helperAuth(raw string) *http.BasicAuth {
 	if err != nil || (remote.Scheme != "https" && remote.Scheme != "http") {
 		return nil
 	}
-	for _, helper := range r.helpers(remote) {
+	for _, helper := range r.helpers(remote, r.credentialTrust()) {
 		user, password := askHelper(helper, remote)
 		if password != "" {
 			return &http.BasicAuth{Username: orDefault(user, "x-access-token"), Password: password}
